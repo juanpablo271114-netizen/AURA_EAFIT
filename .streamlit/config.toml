@@ -1,0 +1,12 @@
+[server]
+showEmailPrompt = false
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+primaryColor = "#087f8c"
+backgroundColor = "#f7fafb"
+secondaryBackgroundColor = "#eaf3f5"
+textColor = "#173246"
+font = "sans serif"

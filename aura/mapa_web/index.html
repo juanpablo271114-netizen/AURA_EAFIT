@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="es" data-biblioteca="vendor/">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Mapa operativo · AURA</title>
+  <link rel="stylesheet" href="mapa.css">
+</head>
+<body>
+  <main>
+    <section class="visor" aria-label="Mapa operativo de AURA">
+      <div id="map" aria-label="Cartografía vectorial de OpenFreeMap"></div>
+      <div id="status" data-estado="cargando" role="status">
+        <span id="status-text">Preparando el mapa…</span>
+        <button id="retry" type="button" hidden>Reintentar</button>
+      </div>
+      <div class="map-actions" id="map-actions" hidden>
+        <button id="fit" type="button">Encuadrar</button>
+        <button id="focus-history" type="button" hidden>Enfocar histórico</button>
+        <button id="focus-request" type="button" hidden>Enfocar solicitud</button>
+      </div>
+    </section>
+    <section class="toolbar" aria-label="Capas del mapa">
+      <div class="toolbar-head">
+        <strong>Capas</strong><span id="clock"></span>
+      </div>
+      <div id="toggles" class="toggles"></div>
+      <div id="priorities" class="priorities" aria-label="Prioridades Manchester"></div>
+      <details class="legend">
+        <summary>Iconos y estados</summary>
+        <div class="legend-grid">
+          <div>
+            <strong>Móviles</strong>
+            <div id="mobile-legend" class="legend-items"></div>
+          </div>
+          <div>
+            <strong>Solicitudes</strong>
+            <div id="request-legend" class="legend-items"></div>
+          </div>
+        </div>
+      </details>
+      <div id="rutas-ayuda" class="rutas-ayuda" hidden>
+        <span id="rutas-estado" role="status"></span>
+        <button id="retry-routes" type="button" hidden>Reintentar rutas</button>
+      </div>
+      <div id="plans" class="planes" hidden></div>
+    </section>
+    <section id="details" class="details" aria-live="polite">
+      Selecciona un punto del mapa para consultar sus datos.
+    </section>
+  </main>
+  <script id="aura-data" type="application/json"></script>
+  <script src="rutas.js" defer></script>
+  <script src="mapa.js" defer></script>
+</body>
+</html>
