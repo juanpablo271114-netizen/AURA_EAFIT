@@ -194,7 +194,13 @@ def instantanea(turno, *, tipos=None, estados=None, clases=None, territorio=None
         visibles.add(sid)
         punto = _punto_direccion(servicio)
         fuente = servicio.get("fuente_direccion") or "Coordenadas registradas"
-        precision = f"Punto de la dirección · {fuente}" if punto else "Centroide de la zona de la solicitud"
+        tipo_punto = "Punto aproximado en vía" if servicio.get("ubicacion_aproximada") else "Punto de la dirección"
+        precision = f"{tipo_punto} · {fuente}" if punto else "Centroide de la zona de la solicitud"
+        zona_territorial = servicio.get("zona_territorial")
+        territorial = zonas.get(zona_territorial) if zona_territorial != z else None
+        referencia_territorial = None
+        if territorial:
+            referencia_territorial = territorial.comuna if territorial.municipio == "Medellín" else territorial.municipio
         estados_moviles = {m["estado"] for m in equipos}
         situacion = next((e for e in ("EN_TRASLADO", "EN_ATENCION", "EN_RUTA") if e in estados_moviles), estado)
         prioridad = MANCHESTER[clase]
@@ -206,6 +212,7 @@ def instantanea(turno, *, tipos=None, estados=None, clases=None, territorio=None
             en_cola=sid in turno.pendientes, moviles=[m["id"] for m in equipos], reservas=reservas.get(sid, []),
             precision=precision, direccion=servicio.get("direccion") or None,
             referencia=servicio.get("referencia") or None, distancia_zona_m=servicio.get("distancia_zona_m"),
+            referencia_territorial=referencia_territorial,
         ))
 
     for movil in turno.flota:

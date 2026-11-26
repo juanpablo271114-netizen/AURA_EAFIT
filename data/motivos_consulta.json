@@ -1,0 +1,213 @@
+{
+  "fuente": "03_lineamientos_clasificacion_y_asignacion.docx, sección 2.2",
+  "motivos": {
+    "Adulto con alteración de conciencia": [
+      [
+        "01",
+        "Paciente que no responde"
+      ]
+    ],
+    "Adulto con mal estado general": [
+      [
+        "03",
+        "Fiebre"
+      ],
+      [
+        "06",
+        "Sin discriminadores de mayor nivel"
+      ]
+    ],
+    "Alergia": [
+      [
+        "01",
+        "Compromiso de vía aérea"
+      ]
+    ],
+    "Asma / disnea": [
+      [
+        "02",
+        "Saturación baja"
+      ]
+    ],
+    "Caídas": [
+      [
+        "07",
+        "Deformidad o dolor moderado en extremidad"
+      ]
+    ],
+    "Cefalea": [
+      [
+        "02",
+        "Inicio súbito y dolor intenso"
+      ],
+      [
+        "03",
+        "Dolor leve a moderado"
+      ]
+    ],
+    "Convulsiones": [
+      [
+        "02",
+        "Convulsión activa o reciente"
+      ]
+    ],
+    "Desmayo / colapso": [
+      [
+        "02",
+        "Alteración de conciencia transitoria"
+      ]
+    ],
+    "Diabetes": [
+      [
+        "02",
+        "Hipoglicemia"
+      ]
+    ],
+    "Diarrea y vómitos": [
+      [
+        "07",
+        "Signos de deshidratación"
+      ],
+      [
+        "03",
+        "Vómito o diarrea sin deshidratación"
+      ],
+      [
+        "03",
+        "Náuseas"
+      ]
+    ],
+    "Disnea en adulto": [
+      [
+        "01",
+        "Respiración inadecuada"
+      ],
+      [
+        "02",
+        "Dificultad respiratoria marcada"
+      ],
+      [
+        "07",
+        "Fiebre con dificultad respiratoria leve"
+      ]
+    ],
+    "Dolor abdominal en adulto": [
+      [
+        "07",
+        "Dolor moderado"
+      ],
+      [
+        "06",
+        "Malestar leve de larga evolución"
+      ]
+    ],
+    "Dolor de espalda": [
+      [
+        "03",
+        "Dolor leve a moderado reciente"
+      ]
+    ],
+    "Dolor torácico": [
+      [
+        "01",
+        "Shock"
+      ],
+      [
+        "02",
+        "Dolor precordial o cardiaco"
+      ]
+    ],
+    "Déficit neurológico": [
+      [
+        "01",
+        "Déficit neurológico agudo con alteración de conciencia"
+      ]
+    ],
+    "Erupciones cutáneas": [
+      [
+        "03",
+        "Prurito"
+      ],
+      [
+        "06",
+        "Problema reciente leve"
+      ]
+    ],
+    "Hemorragia": [
+      [
+        "01",
+        "Hemorragia exanguinante"
+      ]
+    ],
+    "Heridas": [
+      [
+        "07",
+        "Sangrado no controlable con presión leve"
+      ]
+    ],
+    "Hipertensión": [
+      [
+        "07",
+        "Cifras elevadas con síntomas leves"
+      ]
+    ],
+    "Intoxicación": [
+      [
+        "02",
+        "Ingesta de alto riesgo"
+      ]
+    ],
+    "Paro / colapso": [
+      [
+        "01",
+        "Sin pulso"
+      ]
+    ],
+    "Problema de salud mental": [
+      [
+        "07",
+        "Angustia marcada"
+      ]
+    ],
+    "Problemas en extremidades": [
+      [
+        "03",
+        "Dolor leve tras torcedura"
+      ]
+    ],
+    "Problemas oculares": [
+      [
+        "06",
+        "Ojo rojo sin dolor ni pérdida visual"
+      ]
+    ],
+    "Problemas urinarios": [
+      [
+        "03",
+        "Disuria"
+      ]
+    ],
+    "Solicitud administrativa": [
+      [
+        "06",
+        "Renovación de fórmula"
+      ]
+    ],
+    "Síntomas respiratorios": [
+      [
+        "03",
+        "Tos y congestión sin dificultad respiratoria"
+      ],
+      [
+        "06",
+        "Síntomas leves de resfriado"
+      ]
+    ],
+    "Trauma craneal": [
+      [
+        "07",
+        "Pérdida de conciencia breve recuperada"
+      ]
+    ]
+  }
+}

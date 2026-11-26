@@ -1,5 +1,6 @@
 """AURA. Mesa de despacho y simulación de los casos ficticios de EstudIA."""
 
+import json
 import math
 from uuid import uuid4
 import pandas as pd
@@ -16,7 +17,7 @@ from aura.modelo import PredictorETA
 from aura.simulador import cargar_escenarios, evaluar_escenarios, iniciar_escenario, resumen
 from aura.turno import Turno
 
-st.set_page_config(page_title="AURA | Despacho", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="AURA | Despacho", layout="wide")
 componente_mapa = declare_component("aura_openfreemap", path=str(MAPA_WEB))
 st.html("""
 <style>
@@ -26,7 +27,7 @@ st.html("""
 [data-testid="stMetricValue"] {color: #12334a}
 [data-testid="stHeadingWithActionElements"] {letter-spacing: -0.02em}
 [data-testid="stForm"] {background: #fff; border: 1px solid #d9e6e9; border-radius: 14px}
-.st-key-ubicacion {background: #fff; border-radius: 14px}
+.st-key-ubicacion, .st-key-atencion {background: #fff; border-radius: 14px}
 .prioridad-emi {
     display: inline-flex; align-items: center; gap: .55rem; padding: .32rem .65rem;
     background: #fff; border: 1px solid #d9e6e9; border-radius: 999px;
@@ -46,6 +47,13 @@ def contexto(version):
 @st.cache_resource
 def ubicador(_mundo):
     return UbicadorDirecciones(_mundo)
+
+
+@st.cache_data
+def catalogo_motivos():
+    with (RAIZ / "data" / "motivos_consulta.json").open(encoding="utf-8") as archivo:
+        return json.load(archivo)["motivos"]
+
 
 @st.cache_data
 def evaluar(version, caso):
@@ -85,11 +93,19 @@ def ficha_solicitud(sol, mundo):
         st.text(f"Dirección registrada: {sol['direccion']}")
     if sol.get("referencia"):
         st.text(f"Referencia: {sol['referencia']}")
+    territorial = sol.get("zona_territorial")
+    if territorial and territorial != sol["zona"]:
+        st.caption(f"Referencia territorial · {rotulo_territorial(mundo, territorial)}")
     if sol.get("punto_direccion"):
         lat, lon = sol["punto_direccion"]
         distancia = sol.get("distancia_zona_m")
         sufijo = f" · {formato(distancia, 0, ' m')} al centroide" if distancia is not None else ""
-        st.caption(f"{lat:.6f}, {lon:.6f}{sufijo}")
+        fuente = sol.get("fuente_direccion") or "Coordenadas registradas"
+        st.caption(f"{fuente} · {lat:.6f}, {lon:.6f}{sufijo}")
+    if sol.get("motivo"):
+        st.text(f"Motivo de consulta: {sol['motivo']}")
+    if sol.get("discriminador"):
+        st.text(f"Discriminador recibido: {sol['discriminador']}")
     campos = [("Nombre", "nombre"), ("Documento / ID", "documento"), ("Teléfono", "telefono"), ("Edad (años)", "edad")]
     visibles = [(etiqueta, sol[clave]) for etiqueta, clave in campos if sol.get(clave) not in (None, "")]
     if visibles:
@@ -98,27 +114,105 @@ def ficha_solicitud(sol, mundo):
             columna.text(str(valor))
 
 
-def refrescar_zona():
+def rotulo_territorial(mundo, zona):
+    return mundo.nombre_zona[zona].rsplit(" (", 1)[0]
+
+
+def elegir_otra_coincidencia():
     elegir_pestana_mesa("Solicitudes")
-    st.session_state.zona_solicitud = None
+    st.session_state.pop("confirmar_punto_solicitud", None)
+
+
+def refrescar_referencia():
+    elegir_pestana_mesa("Solicitudes")
+    st.session_state.pop("zona_solicitud", None)
 
 
 def limpiar_sugerencia():
-    refrescar_zona()
-    st.session_state.pop("resultado_direccion", None)
-    st.session_state.pop("coincidencia_solicitud", None)
+    refrescar_referencia()
+    elegir_otra_coincidencia()
+    for clave in ("resultado_direccion", "coincidencia_solicitud"):
+        st.session_state.pop(clave, None)
+
+
+def limpiar_borrador_solicitud():
+    if st.session_state.pop("limpiar_solicitud", False):
+        for clave in ("direccion", "referencia", "municipio", "modo_ubicacion", "latitud", "longitud",
+                      "nombre", "documento", "telefono", "edad", "motivo", "otro_motivo",
+                      "discriminador", "prioridad", "traslado", "espera"):
+            st.session_state.pop(f"{clave}_solicitud", None)
+        limpiar_sugerencia()
+
+
+def punto_busqueda(geografia, direccion, municipio):
+    numerada = nomenclatura(direccion)
+    if not numerada:
+        st.caption("Escribe la vía, el cruce y la placa. Ejemplo · Calle 44 # 52-165.")
+    elif not municipio:
+        st.caption("Selecciona el municipio de la dirección.")
+    if st.button("Buscar dirección", disabled=not (numerada and municipio)):
+        limpiar_sugerencia()
+        try:
+            with st.spinner("Buscando dirección"):
+                coincidencias = geografia.buscar(direccion, municipio)
+        except (OSError, ValueError):
+            coincidencias = None
+        st.session_state.resultado_direccion = (direccion, municipio, coincidencias)
+    resultado = st.session_state.get("resultado_direccion")
+    if not resultado or resultado[:2] != (direccion, municipio):
+        return None
+    coincidencias = resultado[2]
+    if coincidencias is None:
+        st.warning("El servicio de direcciones no respondió. Reintenta la búsqueda o usa las coordenadas o la zona.")
+        return None
+    if not coincidencias:
+        st.info("No encontramos una coincidencia verificable. Revisa la nomenclatura y el municipio o ubica por zona.")
+        return None
+    if len(coincidencias) > 1:
+        def rotulo(i):
+            ubicacion = coincidencias[i]
+            lat, lon = ubicacion.punto
+            tipo = "Punto aproximado en vía" if ubicacion.aproximada else "Punto de dirección"
+            return f"{ubicacion.direccion} · {tipo} · {ubicacion.fuente} · {lat:.6f}, {lon:.6f}"
+
+        elegida = st.selectbox(
+            "Coincidencia de dirección", range(len(coincidencias)), index=None, key="coincidencia_solicitud",
+            placeholder="Selecciona el punto que corresponde", format_func=rotulo, on_change=elegir_otra_coincidencia,
+        )
+        if elegida is None:
+            return None
+        punto = coincidencias[elegida]
+    else:
+        punto = coincidencias[0]
+    if punto.aproximada:
+        lat, lon = punto.punto
+        st.warning(f"El servicio ubicó un punto aproximado en la vía · {lat:.6f}, {lon:.6f}.")
+        if not st.checkbox("Confirmo el punto aproximado", key="confirmar_punto_solicitud",
+                           on_change=elegir_pestana_mesa, args=("Solicitudes",)):
+            return None
+    return punto
+
+
+def punto_coordenadas(geografia):
+    a, b = st.columns(2)
+    lat = a.number_input("Latitud", value=None, format="%.6f", key="latitud_solicitud",
+                         placeholder="6.245142", on_change=elegir_pestana_mesa, args=("Solicitudes",))
+    lon = b.number_input("Longitud", value=None, format="%.6f", key="longitud_solicitud",
+                         placeholder="-75.573178", on_change=elegir_pestana_mesa, args=("Solicitudes",))
+    if lat is None or lon is None:
+        st.caption("Completa ambos valores en orden latitud y longitud.")
+        return None
+    try:
+        return geografia.desde_coordenadas(lat, lon)
+    except ValueError as error:
+        st.warning(str(error))
+        return None
 
 
 def localizar_solicitud(mundo):
-    if st.session_state.pop("limpiar_solicitud", False):
-        for clave in ("direccion", "referencia", "nombre", "documento", "telefono", "motivo"):
-            st.session_state[f"{clave}_solicitud"] = ""
-        for clave in ("edad", "latitud", "longitud"):
-            st.session_state[f"{clave}_solicitud"] = None
-        st.session_state.municipio_solicitud = None
-        st.session_state.coordenadas_manuales = False
-        limpiar_sugerencia()
     geografia = ubicador(mundo)
+    modo = st.radio("Ubicar por", ("Dirección", "Coordenadas", "Zona operativa"), horizontal=True,
+                    key="modo_ubicacion_solicitud", on_change=limpiar_sugerencia)
     a, b = st.columns([2, 1])
     direccion = a.text_input(
         "Dirección", placeholder="Calle 44 # 52-165",
@@ -129,95 +223,151 @@ def localizar_solicitud(mundo):
         key="municipio_solicitud", placeholder="Selecciona un municipio", on_change=limpiar_sugerencia,
     )
     referencia = st.text_input(
-        "Barrio / Urbanización / Punto de referencia", placeholder="La Candelaria, portería principal",
-        max_chars=200, key="referencia_solicitud", on_change=refrescar_zona,
+        "Barrio / Urbanización / Punto de referencia", placeholder="El Danubio, portería principal",
+        max_chars=200, key="referencia_solicitud", on_change=refrescar_referencia,
     ).strip()
-    inferidos = {ciudad for texto in (direccion, referencia) if (ciudad := geografia.municipio_en(texto))}
-    conflicto = len(inferidos) > 1 or bool(municipio and inferidos and municipio not in inferidos)
-    territorio = municipio or (next(iter(inferidos)) if len(inferidos) == 1 else None)
+    inferidos = geografia.municipios_en(direccion) | geografia.municipios_en(referencia)
+    if len(inferidos) > 1 or (municipio and inferidos and municipio not in inferidos):
+        st.warning("La ubicación menciona municipios distintos. Corrige las referencias o el municipio seleccionado.")
+        return None
+    territorio = municipio or next(iter(inferidos), None)
     zonas_texto = list(dict.fromkeys(
-        z for texto in (referencia, direccion) if texto and not conflicto for z in geografia.por_texto(texto, territorio)
+        z for texto in (referencia, direccion) if texto for z in geografia.por_texto(texto, territorio)
     ))
-    manual = st.toggle("Ingresar latitud y longitud", key="coordenadas_manuales", on_change=refrescar_zona)
-    numerada = nomenclatura(direccion) is not None
-    if numerada and not territorio and not manual:
-        st.caption("Selecciona el municipio para buscar la nomenclatura.")
-    if conflicto:
-        st.warning("El municipio seleccionado y el texto de la ubicación contienen referencias distintas.")
-    if not manual and st.button("Buscar dirección", disabled=not (numerada and territorio and not conflicto),
-                                help="Consulta la nomenclatura y el municipio en el servicio cartográfico."):
-        elegir_pestana_mesa("Solicitudes")
-        try:
-            with st.spinner("Buscando dirección"):
-                coincidencias = geografia.buscar(direccion, territorio)
-            st.session_state.resultado_direccion = (direccion, territorio, coincidencias)
-            st.session_state.pop("coincidencia_solicitud", None)
-            refrescar_zona()
-        except (OSError, ValueError):
-            st.session_state.pop("resultado_direccion", None)
-            st.warning("El servicio cartográfico no respondió. Puedes confirmar la zona con el catálogo.")
-    resultado = st.session_state.get("resultado_direccion")
-    vigente = not conflicto and resultado and resultado[:2] == (direccion, territorio)
-    coincidencias = resultado[2] if vigente and not manual else []
-    punto, pendiente = None, ""
-    if manual:
-        lat_col, lon_col = st.columns(2)
-        lat = lat_col.number_input("Latitud", value=None, format="%.6f", key="latitud_solicitud",
-                                   placeholder="6.245142", on_change=refrescar_zona)
-        lon = lon_col.number_input("Longitud", value=None, format="%.6f", key="longitud_solicitud",
-                                   placeholder="-75.573178", on_change=refrescar_zona)
-        if lat is None or lon is None:
-            pendiente = "Completa la latitud y la longitud de la dirección."
-        else:
-            try:
-                punto = geografia.desde_coordenadas(lat, lon)
-            except ValueError as error:
-                pendiente = str(error)
-                st.warning(pendiente)
-    elif len(coincidencias) > 1:
-        elegida = st.selectbox(
-            "Coincidencia de dirección", range(len(coincidencias)), index=None, key="coincidencia_solicitud",
-            placeholder="Selecciona el punto que corresponde",
-            format_func=lambda i: (f"{coincidencias[i].direccion} · {coincidencias[i].punto[0]:.6f}, "
-                                   f"{coincidencias[i].punto[1]:.6f}"),
-            on_change=refrescar_zona,
-        )
-        if elegida is None:
-            pendiente = "Selecciona la coincidencia de dirección antes de agregar la solicitud."
-        else:
-            punto = coincidencias[elegida]
-    elif coincidencias:
-        punto = coincidencias[0]
-    elif vigente and not manual:
-        st.info("La búsqueda no encontró esa nomenclatura en una zona del reto.")
-    if punto:
-        lat, lon = punto.punto
-        st.success(f"{mundo.nombre_zona[punto.zona]} · {formato(punto.distancia_m, 0, ' m')} al centroide más cercano")
-        st.caption(f"{punto.direccion or punto.fuente} · {lat:.6f}, {lon:.6f}")
-        if punto.zona_territorial and punto.zona_territorial != punto.zona:
-            st.warning(f"La referencia territorial se asocia con {mundo.nombre_zona[punto.zona_territorial]}. "
-                       "La zona operativa se selecciona por distancia entre coordenadas.")
-        elif (zonas_texto and punto.zona not in zonas_texto) or (
-            territorio and geografia.municipios[punto.zona] != territorio
-        ):
-            st.warning("La zona más cercana al punto difiere de la referencia territorial ingresada.")
-        zonas = [punto.zona]
-        st.session_state.zona_solicitud = punto.zona
-    else:
-        if zonas_texto and not pendiente:
-            st.caption("Las primeras opciones corresponden al barrio, comuna o código ingresado.")
-        if numerada and not pendiente:
-            st.caption("Para trazar hasta la dirección, búscala o ingresa sus coordenadas. Con solo la zona se usa el centroide.")
-        if len(zonas_texto) == 1 and st.session_state.get("zona_solicitud") is None:
-            st.session_state.zona_solicitud = zonas_texto[0]
+    punto = None
+    if modo == "Zona operativa":
         catalogo = [z for z, m in geografia.municipios.items() if m == territorio or territorio is None]
         zonas = list(dict.fromkeys([*zonas_texto, *catalogo]))
-    ubicacion = {
-        "direccion": direccion, "referencia": referencia,
+        if zonas_texto:
+            st.caption("Las primeras opciones corresponden al barrio, comuna o código ingresado.")
+        zona = st.selectbox("Zona operativa", zonas, index=None, format_func=mundo.nombre_zona.get,
+                            placeholder="Selecciona una zona del reto", key="zona_solicitud",
+                            on_change=elegir_pestana_mesa, args=("Solicitudes",))
+        if zona is None:
+            return None
+    else:
+        punto = punto_coordenadas(geografia) if modo == "Coordenadas" else punto_busqueda(
+            geografia, direccion, territorio,
+        )
+        if punto is None:
+            return None
+        zona = punto.zona
+
+    st.markdown("#### Datos de ubicación")
+    distancia = f" · {formato(punto.distancia_m, 0, ' m')} al centroide más cercano" if punto else ""
+    st.success(f"Zona para estimar tiempo y costo · {mundo.nombre_zona[zona]}{distancia}")
+    if punto:
+        lat, lon = punto.punto
+        if punto.direccion:
+            st.text(punto.direccion)
+        st.caption(f"{punto.fuente} · {lat:.6f}, {lon:.6f}")
+        if punto.zona_territorial and punto.zona_territorial != zona:
+            etiqueta = "Comuna de la dirección" if punto.zona_territorial.startswith("Z-MED-") else "Municipio de la dirección"
+            st.warning(f"{etiqueta} · {rotulo_territorial(mundo, punto.zona_territorial)}. "
+                       "La ruta en el mapa termina en la ubicación registrada.")
+        elif (zonas_texto and zona not in zonas_texto) or (territorio and geografia.municipios[zona] != territorio):
+            st.warning("La referencia ingresada apunta a otra zona. La ruta en el mapa usa el punto registrado.")
+    else:
+        st.caption("El mapa usa el centroide de la zona seleccionada como destino.")
+    return {
+        "zona": zona, "direccion": direccion, "referencia": referencia,
         "punto_direccion": punto.punto if punto else None,
         "fuente_direccion": punto.fuente if punto else None,
+        "zona_territorial": punto.zona_territorial if punto else None,
+        "ubicacion_aproximada": bool(punto and punto.aproximada),
     }
-    return ubicacion, zonas, pendiente
+
+
+def limpiar_prioridad():
+    elegir_pestana_mesa("Solicitudes")
+    st.session_state.pop("prioridad_solicitud", None)
+
+
+def cambiar_motivo():
+    limpiar_prioridad()
+    for clave in ("discriminador_solicitud", "otro_motivo_solicitud"):
+        st.session_state.pop(clave, None)
+
+
+def datos_triaje(bloqueado):
+    catalogo = catalogo_motivos()
+    otro_motivo = "Otro motivo de consulta"
+    elegido = st.selectbox(
+        "Motivo de consulta", [*catalogo, otro_motivo], index=None, key="motivo_solicitud",
+        placeholder="Selecciona si fue informado", disabled=bloqueado, on_change=cambiar_motivo,
+    )
+    motivo = elegido or ""
+    discriminador = None
+    referencias = catalogo.get(elegido, [])
+    if elegido == otro_motivo:
+        motivo = st.text_input("Describe el otro motivo de consulta", max_chars=240, key="otro_motivo_solicitud",
+                               disabled=bloqueado, on_change=elegir_pestana_mesa, args=("Solicitudes",)).strip()
+    elif len(referencias) > 1:
+        opciones = {texto: codigo for codigo, texto in referencias}
+        discriminador = st.selectbox(
+            "Discriminador recibido de triaje", list(opciones), index=None, key="discriminador_solicitud",
+            placeholder="Selecciona si fue informado", disabled=bloqueado, on_change=limpiar_prioridad,
+            format_func=lambda texto: f"{texto} · {opciones[texto]}",
+            help="Criterio específico informado por triaje para este motivo.",
+        )
+        if discriminador:
+            referencias = [(opciones[discriminador], discriminador)]
+
+    clases_referencia = list(dict.fromkeys(codigo for codigo, _ in referencias))
+    if clases_referencia and not bloqueado:
+        rotulos = " / ".join(NOMBRE_CLASE[codigo] for codigo in clases_referencia)
+        st.caption(f"Prioridad de referencia del ejercicio · {rotulos}")
+    clase = st.selectbox(
+        "Prioridad recibida de triaje", list(NOMBRE_CLASE), index=None, format_func=rotulo_prioridad,
+        key="prioridad_solicitud", placeholder="Selecciona la prioridad que informó triaje", disabled=bloqueado,
+        on_change=elegir_pestana_mesa, args=("Solicitudes",),
+    )
+    return clase, motivo, discriminador, elegido == otro_motivo and not motivo
+
+
+def formulario_solicitud(turno, mundo, ubicacion):
+    bloqueado = ubicacion is None
+    with st.container(border=True, key="atencion"):
+        st.markdown("#### Datos de atención")
+        if bloqueado:
+            st.info("Ubica la solicitud para habilitar los datos de atención.")
+        a, b = st.columns([1.45, 1])
+        nombre = a.text_input("Nombre", max_chars=150, key="nombre_solicitud", disabled=bloqueado)
+        documento = b.text_input("Documento / ID", max_chars=50, key="documento_solicitud", disabled=bloqueado)
+        a, b = st.columns([1.45, 1])
+        telefono = a.text_input("Teléfono", max_chars=50, key="telefono_solicitud", placeholder="+57", disabled=bloqueado)
+        edad = b.number_input("Edad (años)", min_value=0, value=None, step=1, key="edad_solicitud", disabled=bloqueado)
+        st.markdown("#### Prioridad y despacho")
+        clase, motivo, discriminador, falta_motivo = datos_triaje(bloqueado)
+        a, b = st.columns(2)
+        traslados = {"Según motivo": None, "Confirmado": True, "No se prevé": False}
+        traslado = a.selectbox("Posible traslado", list(traslados), key="traslado_solicitud", disabled=bloqueado)
+        desde = b.number_input("Minutos desde la solicitud", min_value=0, max_value=max(0, int(turno.ahora)),
+                               key="espera_solicitud", disabled=bloqueado)
+        if falta_motivo and not bloqueado:
+            st.caption("Escribe el otro motivo para agregar la solicitud.")
+        listo = not bloqueado and clase is not None and not falta_motivo
+        agregar = st.button("Agregar a la cola", type="primary", disabled=not listo)
+        if not (agregar and listo):
+            return
+
+    elegir_pestana_mesa("Solicitudes")
+    contador = st.session_state.get("contador", 0) + 1
+    sid = f"SIM-{contador:03d}"
+    try:
+        turno.ingresar({
+            "id": sid, "clase": clase, "motivo": motivo, "discriminador": discriminador, **ubicacion,
+            "nombre": nombre.strip(), "documento": documento.strip(), "telefono": telefono.strip(), "edad": edad,
+            "posible_traslado": traslados[traslado], "llegada": turno.ahora - desde,
+        })
+    except ValueError as error:
+        st.error(str(error))
+        return
+    st.session_state.contador = contador
+    st.session_state.foco_mapa_solicitud = sid
+    st.session_state.accion = f"{sid} ingresó a la cola con prioridad {clase} en {mundo.nombre_zona[ubicacion['zona']]}."
+    st.session_state.limpiar_solicitud = True
+    st.rerun()
 
 
 def vista_mesa(mundo, predictor, hist, esc):
@@ -283,51 +433,10 @@ def vista_mesa(mundo, predictor, hist, esc):
 
     with despacho:
         st.subheader("Nueva solicitud")
+        limpiar_borrador_solicitud()
         with st.container(border=True, key="ubicacion"):
-            st.markdown("#### Ubicación")
-            ubicacion, zonas, pendiente = localizar_solicitud(mundo)
-        with st.form("ingreso", enter_to_submit=False):
-            st.markdown("#### Datos de atención")
-            a, b = st.columns([1.45, 1])
-            nombre = a.text_input("Nombre", max_chars=150, key="nombre_solicitud")
-            documento = b.text_input("Documento / ID", max_chars=50, key="documento_solicitud")
-            a, b = st.columns([1.45, 1])
-            telefono = a.text_input("Teléfono", max_chars=50, key="telefono_solicitud", placeholder="+57")
-            edad = b.number_input("Edad (años)", min_value=0, value=None, step=1, key="edad_solicitud")
-            st.markdown("#### Prioridad y despacho")
-            a, b = st.columns([1.1, 1.5])
-            clase = a.selectbox("Prioridad recibida de triaje", NOMBRE_CLASE.keys(), format_func=rotulo_prioridad, index=1)
-            zona = b.selectbox("Zona operativa", zonas, index=None, format_func=mundo.nombre_zona.get,
-                               placeholder="Confirma o selecciona una zona", key="zona_solicitud",
-                               disabled=ubicacion["punto_direccion"] is not None)
-            a, b, c = st.columns([1.2, 1, 1])
-            motivo = a.text_input("Motivo ficticio (opcional)", key="motivo_solicitud")
-            traslado = b.selectbox("Posible traslado", ["Según motivo", "Confirmado", "No se prevé"])
-            desde = c.number_input("Minutos desde la solicitud", min_value=0, max_value=max(0, int(turno.ahora)))
-            agregar = st.form_submit_button("Agregar a la cola", type="primary")
-        if agregar and pendiente:
-            st.warning(pendiente)
-        elif agregar and zona is None:
-            st.warning("Confirma la zona operativa para agregar la solicitud.")
-        elif agregar:
-            elegir_pestana_mesa("Solicitudes")
-            contador = st.session_state.get("contador", 0) + 1
-            sid = f"SIM-{contador:03d}"
-            try:
-                turno.ingresar({
-                    "id": sid, "clase": clase, "zona": zona, "motivo": motivo, **ubicacion,
-                    "nombre": nombre.strip(), "documento": documento.strip(), "telefono": telefono.strip(), "edad": edad,
-                    "posible_traslado": {"Según motivo": None, "Confirmado": True, "No se prevé": False}[traslado],
-                    "llegada": turno.ahora - desde,
-                })
-            except ValueError as error:
-                st.error(str(error))
-            else:
-                st.session_state.contador = contador
-                st.session_state.foco_mapa_solicitud = sid
-                st.session_state.accion = f"{sid} ingresó a la cola con prioridad {clase} en {mundo.nombre_zona[zona]}."
-                st.session_state.limpiar_solicitud = True
-                st.rerun()
+            ubicacion = localizar_solicitud(mundo)
+        formulario_solicitud(turno, mundo, ubicacion)
 
         st.subheader("Recomendación")
         if not cola:

@@ -2,9 +2,18 @@
 
 AURA es el simulador académico de despacho del reto EAFIT. Este paquete incluye la aplicación, los escenarios, el modelo ETA entrenado y el mapa con rutas por calles. Para la demostración usa los escenarios incluidos o ingresa datos ficticios en la mesa.
 
+## Registro de solicitudes
+
+1. En **Mesa de despacho → Solicitudes**, elige **Ubicar por**. En **Dirección**, escribe la nomenclatura y el municipio, y pulsa **Buscar dirección**. Si hay varias coincidencias, selecciona la que corresponde. Si el proveedor ubica la dirección en un tramo de vía, revisa las coordenadas y marca **Confirmo el punto aproximado**.
+2. También puedes ingresar **Coordenadas** o elegir una **Zona operativa** del catálogo. Con el catálogo, el mapa usa el centroide de la zona seleccionada.
+3. El aviso verde **Zona para estimar tiempo y costo** identifica el código que usará AURA. Con un punto registrado, la zona corresponde al centroide más cercano entre los 62 del reto. El aviso amarillo **Comuna de la dirección** aparece si la referencia territorial de la búsqueda difiere de la zona operativa. El destino de la ruta en el mapa es el punto localizado o ingresado.
+4. Al obtener una zona, se habilitan los **Datos de atención** y el registro del triaje. El catálogo contiene los 28 motivos y las 38 relaciones del documento 03, sección 2.2. Si el motivo tiene varios discriminadores, puedes elegir el criterio informado por triaje. Registra la **Prioridad recibida de triaje** para agregar la solicitud. **Otro motivo de consulta** abre un campo de texto libre.
+
+La búsqueda consulta la nomenclatura y el municipio. Los datos de atención se usan en la ficha del turno simulado. El modelo ETA calcula con las zonas y los datos del despacho.
+
 ## 1. Extrae el ZIP y crea el repositorio
 
-1. Extrae **AURA_Streamlit_Despliegue.zip** en una carpeta nueva. Abre en el Explorador de Windows la carpeta que contiene `app.py` y `requirements.txt`.
+1. Extrae **AURA_Streamlit_Ubicacion_Triaje.zip** en una carpeta nueva. Abre en el Explorador de Windows la carpeta que contiene `app.py` y `requirements.txt`.
 2. Inicia sesión en GitHub y crea un repositorio llamado `aura-eafit`. Elige **Public** si quieres que la demo sea accesible mediante el enlace, o **Private** si quieres gestionar el acceso. Deja vacías las opciones de README, licencia y archivo .gitignore. Pulsa **Create repository** y copia su URL HTTPS.
 
 En el repositorio deben quedar `app.py`, `requirements.txt` y `.streamlit/config.toml` en la raíz, junto con las carpetas `aura`, `data`, `modelos` y `salidas`. Sube el contenido extraído. Streamlit toma el código desde esa estructura. [Crear un repositorio e importar código](https://docs.github.com/en/migrations/importing-source-code/using-the-command-line-to-import-source-code/adding-locally-hosted-code-to-github) · [Organización de archivos en Streamlit](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/file-organization).
@@ -56,17 +65,18 @@ Si el repositorio es privado, en la configuración de tu espacio de Streamlit ab
 
 1. Abre **Mesa de despacho** y confirma que la barra lateral muestra **ETA híbrido validado**.
 2. En **Escenarios**, revisa la comparación y abre **Validación ETA** para comprobar que se muestran las métricas y las curvas.
-3. Para probar las calles, vuelve a la mesa. Ingresa `Calle 44 # 52-165, Medellín`, busca la dirección o usa latitud `6.245142` y longitud `-75.573178`. Agrega la solicitud y confirma el despacho. Abre **Mapa operativo → Trayecto** y comprueba la línea por calles y la distancia vial. El fondo usa OpenFreeMap y la ruta se consulta en OSRM. El reloj y el ETA corresponden a la simulación de AURA.
+3. Para probar las calles, vuelve a la mesa. Busca `Calle 44 # 52-165, Medellín` o elige **Ubicar por → Coordenadas** y usa latitud `6.245142` y longitud `-75.573178`. Registra la prioridad de un caso ficticio, agrega la solicitud y confirma el despacho. Abre **Mapa operativo → Trayecto** y comprueba la línea por calles y la distancia vial. El fondo usa OpenFreeMap y la ruta se consulta en OSRM. El reloj y el ETA corresponden a la simulación de AURA.
 
 La consulta de ruta envía al proveedor el origen y el destino en coordenadas. Si la consulta falla, el mapa muestra un segmento aproximado y ofrece **Reintentar rutas**.
 
 ## 5. Actualiza o diagnostica el despliegue
 
-Para publicar un cambio en la misma rama desde la carpeta del proyecto:
+Para actualizar un repositorio existente, copia los archivos de esta entrega a la carpeta del proyecto que ya tiene Git. Abre CMD en esa carpeta. Ejecuta cada comando en una línea y pulsa Enter.
 
 ```bat
-git add .
-git commit -m "Actualizar AURA"
+git status --short
+git add README.md app.py aura/direcciones.py aura/mapa_openfreemap.py aura/mapa_web/mapa.js data/motivos_consulta.json
+git commit -m "Mejorar ubicacion y triaje de solicitudes"
 git push
 ```
 

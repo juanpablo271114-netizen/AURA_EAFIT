@@ -185,6 +185,7 @@
       fila(dl, "Solicitud", `${p.clase} · ${p.manchester} · ${p.etiqueta}`);
       if (p.direccion) fila(dl, "Dirección", p.direccion);
       if (p.referencia) fila(dl, "Referencia", p.referencia);
+      if (p.referencia_territorial) fila(dl, "Referencia territorial", p.referencia_territorial);
       if (p.distancia_zona_m != null) fila(dl, "Distancia al centroide", `${distancia.format(p.distancia_zona_m)} m`);
       fila(dl, "Espera", minutos(p.espera_min));
       if (p.moviles.length) fila(dl, "Móviles activas", p.moviles.join(", "));
