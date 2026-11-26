@@ -123,13 +123,7 @@ def elegir_otra_coincidencia():
     st.session_state.pop("confirmar_punto_solicitud", None)
 
 
-def refrescar_referencia():
-    elegir_pestana_mesa("Solicitudes")
-    st.session_state.pop("zona_solicitud", None)
-
-
 def limpiar_sugerencia():
-    refrescar_referencia()
     elegir_otra_coincidencia()
     for clave in ("resultado_direccion", "coincidencia_solicitud"):
         st.session_state.pop(clave, None)
@@ -137,8 +131,8 @@ def limpiar_sugerencia():
 
 def limpiar_borrador_solicitud():
     if st.session_state.pop("limpiar_solicitud", False):
-        for clave in ("direccion", "referencia", "municipio", "modo_ubicacion", "latitud", "longitud",
-                      "nombre", "documento", "telefono", "edad", "motivo", "otro_motivo",
+        for clave in ("direccion", "referencia", "municipio", "nombre", "documento", "telefono",
+                      "edad", "motivo", "otro_motivo",
                       "discriminador", "prioridad", "traslado", "espera"):
             st.session_state.pop(f"{clave}_solicitud", None)
         limpiar_sugerencia()
@@ -163,10 +157,10 @@ def punto_busqueda(geografia, direccion, municipio):
         return None
     coincidencias = resultado[2]
     if coincidencias is None:
-        st.warning("El servicio de direcciones no respondió. Reintenta la búsqueda o usa las coordenadas o la zona.")
+        st.warning("El servicio de direcciones no respondió. Vuelve a intentar la búsqueda.")
         return None
     if not coincidencias:
-        st.info("No encontramos una coincidencia verificable. Revisa la nomenclatura y el municipio o ubica por zona.")
+        st.info("No encontramos una coincidencia verificable. Revisa la nomenclatura y el municipio y vuelve a buscar.")
         return None
     if len(coincidencias) > 1:
         def rotulo(i):
@@ -193,26 +187,8 @@ def punto_busqueda(geografia, direccion, municipio):
     return punto
 
 
-def punto_coordenadas(geografia):
-    a, b = st.columns(2)
-    lat = a.number_input("Latitud", value=None, format="%.6f", key="latitud_solicitud",
-                         placeholder="6.245142", on_change=elegir_pestana_mesa, args=("Solicitudes",))
-    lon = b.number_input("Longitud", value=None, format="%.6f", key="longitud_solicitud",
-                         placeholder="-75.573178", on_change=elegir_pestana_mesa, args=("Solicitudes",))
-    if lat is None or lon is None:
-        st.caption("Completa ambos valores en orden latitud y longitud.")
-        return None
-    try:
-        return geografia.desde_coordenadas(lat, lon)
-    except ValueError as error:
-        st.warning(str(error))
-        return None
-
-
 def localizar_solicitud(mundo):
     geografia = ubicador(mundo)
-    modo = st.radio("Ubicar por", ("Dirección", "Coordenadas", "Zona operativa"), horizontal=True,
-                    key="modo_ubicacion_solicitud", on_change=limpiar_sugerencia)
     a, b = st.columns([2, 1])
     direccion = a.text_input(
         "Dirección", placeholder="Calle 44 # 52-165",
@@ -224,57 +200,45 @@ def localizar_solicitud(mundo):
     )
     referencia = st.text_input(
         "Barrio / Urbanización / Punto de referencia", placeholder="El Danubio, portería principal",
-        max_chars=200, key="referencia_solicitud", on_change=refrescar_referencia,
+        max_chars=200, key="referencia_solicitud", on_change=elegir_pestana_mesa, args=("Solicitudes",),
     ).strip()
     inferidos = geografia.municipios_en(direccion) | geografia.municipios_en(referencia)
+    territorio = municipio or next(iter(inferidos), None)
+    punto = None
     if len(inferidos) > 1 or (municipio and inferidos and municipio not in inferidos):
         st.warning("La ubicación menciona municipios distintos. Corrige las referencias o el municipio seleccionado.")
-        return None
-    territorio = municipio or next(iter(inferidos), None)
-    zonas_texto = list(dict.fromkeys(
-        z for texto in (referencia, direccion) if texto for z in geografia.por_texto(texto, territorio)
-    ))
-    punto = None
-    if modo == "Zona operativa":
-        catalogo = [z for z, m in geografia.municipios.items() if m == territorio or territorio is None]
-        zonas = list(dict.fromkeys([*zonas_texto, *catalogo]))
-        if zonas_texto:
-            st.caption("Las primeras opciones corresponden al barrio, comuna o código ingresado.")
-        zona = st.selectbox("Zona operativa", zonas, index=None, format_func=mundo.nombre_zona.get,
-                            placeholder="Selecciona una zona del reto", key="zona_solicitud",
-                            on_change=elegir_pestana_mesa, args=("Solicitudes",))
-        if zona is None:
-            return None
     else:
-        punto = punto_coordenadas(geografia) if modo == "Coordenadas" else punto_busqueda(
-            geografia, direccion, territorio,
-        )
-        if punto is None:
-            return None
-        zona = punto.zona
+        punto = punto_busqueda(geografia, direccion, territorio)
 
-    st.markdown("#### Datos de ubicación")
-    distancia = f" · {formato(punto.distancia_m, 0, ' m')} al centroide más cercano" if punto else ""
-    st.success(f"Zona para estimar tiempo y costo · {mundo.nombre_zona[zona]}{distancia}")
-    if punto:
-        lat, lon = punto.punto
-        if punto.direccion:
-            st.text(punto.direccion)
-        st.caption(f"{punto.fuente} · {lat:.6f}, {lon:.6f}")
-        if punto.zona_territorial and punto.zona_territorial != zona:
-            etiqueta = "Comuna de la dirección" if punto.zona_territorial.startswith("Z-MED-") else "Municipio de la dirección"
-            st.warning(f"{etiqueta} · {rotulo_territorial(mundo, punto.zona_territorial)}. "
-                       "La ruta en el mapa termina en la ubicación registrada.")
-        elif (zonas_texto and zona not in zonas_texto) or (territorio and geografia.municipios[zona] != territorio):
-            st.warning("La referencia ingresada apunta a otra zona. La ruta en el mapa usa el punto registrado.")
-    else:
-        st.caption("El mapa usa el centroide de la zona seleccionada como destino.")
+    if punto is not None:
+        st.markdown("#### Datos de ubicación")
+    st.selectbox(
+        "Zona operativa", [punto.zona] if punto else [], index=0 if punto else None,
+        format_func=mundo.nombre_zona.get, disabled=True, placeholder="Se completa al ubicar la dirección",
+    )
+    if punto is None:
+        return None
+
+    zona = punto.zona
+    distancia = formato(punto.distancia_m, 0, " m")
+    st.success(f"Zona para estimar tiempo y costo · {mundo.nombre_zona[zona]} · {distancia} al centroide más cercano")
+    lat, lon = punto.punto
+    if punto.direccion:
+        st.text(punto.direccion)
+    st.caption(f"{punto.fuente} · {lat:.6f}, {lon:.6f}")
+    zonas_texto = {z for texto in (referencia, direccion) if texto for z in geografia.por_texto(texto, territorio)}
+    if punto.zona_territorial and punto.zona_territorial != zona:
+        etiqueta = "Comuna de la dirección" if punto.zona_territorial.startswith("Z-MED-") else "Municipio de la dirección"
+        st.warning(f"{etiqueta} · {rotulo_territorial(mundo, punto.zona_territorial)}. "
+                   "La ruta en el mapa termina en la ubicación registrada.")
+    elif (zonas_texto and zona not in zonas_texto) or (territorio and geografia.municipios[zona] != territorio):
+        st.warning("La referencia ingresada apunta a otra zona. La ruta en el mapa usa el punto registrado.")
     return {
         "zona": zona, "direccion": direccion, "referencia": referencia,
-        "punto_direccion": punto.punto if punto else None,
-        "fuente_direccion": punto.fuente if punto else None,
-        "zona_territorial": punto.zona_territorial if punto else None,
-        "ubicacion_aproximada": bool(punto and punto.aproximada),
+        "punto_direccion": punto.punto,
+        "fuente_direccion": punto.fuente,
+        "zona_territorial": punto.zona_territorial,
+        "ubicacion_aproximada": punto.aproximada,
     }
 
 
