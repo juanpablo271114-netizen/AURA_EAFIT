@@ -278,15 +278,24 @@ def localizar_solicitud(mundo):
     }
 
 
-def limpiar_prioridad():
+def prioridades_de_referencia(referencias, discriminador=None):
+    return list(dict.fromkeys(
+        codigo for codigo, texto in referencias if discriminador is None or texto == discriminador
+    ))
+
+
+def prediligenciar_prioridad(catalogo):
     elegir_pestana_mesa("Solicitudes")
-    st.session_state.pop("prioridad_solicitud", None)
+    motivo = st.session_state.get("motivo_solicitud")
+    discriminador = st.session_state.get("discriminador_solicitud")
+    prioridades = prioridades_de_referencia(catalogo.get(motivo, ()), discriminador)
+    st.session_state.prioridad_solicitud = prioridades[0] if len(prioridades) == 1 else None
 
 
-def cambiar_motivo():
-    limpiar_prioridad()
+def cambiar_motivo(catalogo):
     for clave in ("discriminador_solicitud", "otro_motivo_solicitud"):
         st.session_state.pop(clave, None)
+    prediligenciar_prioridad(catalogo)
 
 
 def datos_triaje(bloqueado):
@@ -294,7 +303,7 @@ def datos_triaje(bloqueado):
     otro_motivo = "Otro motivo de consulta"
     elegido = st.selectbox(
         "Motivo de consulta", [*catalogo, otro_motivo], index=None, key="motivo_solicitud",
-        placeholder="Selecciona si fue informado", disabled=bloqueado, on_change=cambiar_motivo,
+        placeholder="Selecciona si fue informado", disabled=bloqueado, on_change=cambiar_motivo, args=(catalogo,),
     )
     motivo = elegido or ""
     discriminador = None
@@ -306,21 +315,25 @@ def datos_triaje(bloqueado):
         opciones = {texto: codigo for codigo, texto in referencias}
         discriminador = st.selectbox(
             "Discriminador recibido de triaje", list(opciones), index=None, key="discriminador_solicitud",
-            placeholder="Selecciona si fue informado", disabled=bloqueado, on_change=limpiar_prioridad,
+            placeholder="Selecciona si fue informado", disabled=bloqueado, on_change=prediligenciar_prioridad,
+            args=(catalogo,),
             format_func=lambda texto: f"{texto} · {opciones[texto]}",
             help="Criterio específico informado por triaje para este motivo.",
         )
-        if discriminador:
-            referencias = [(opciones[discriminador], discriminador)]
 
-    clases_referencia = list(dict.fromkeys(codigo for codigo, _ in referencias))
+    clases_referencia = prioridades_de_referencia(referencias, discriminador)
     if clases_referencia and not bloqueado:
         rotulos = " / ".join(NOMBRE_CLASE[codigo] for codigo in clases_referencia)
-        st.caption(f"Prioridad de referencia del ejercicio · {rotulos}")
+        if len(clases_referencia) > 1:
+            st.caption(f"Prioridades de referencia del ejercicio · {rotulos}. "
+                       "Elige el discriminador informado para completar la prioridad.")
+        else:
+            st.caption(f"Prioridad de referencia del ejercicio · {rotulos}")
     clase = st.selectbox(
         "Prioridad recibida de triaje", list(NOMBRE_CLASE), index=None, format_func=rotulo_prioridad,
         key="prioridad_solicitud", placeholder="Selecciona la prioridad que informó triaje", disabled=bloqueado,
         on_change=elegir_pestana_mesa, args=("Solicitudes",),
+        help="AURA completa este campo cuando hay una sola prioridad de referencia. Ajústalo según lo informado por triaje.",
     )
     return clase, motivo, discriminador, elegido == otro_motivo and not motivo
 
