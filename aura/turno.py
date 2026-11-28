@@ -30,16 +30,15 @@ class Turno:
         recientes = defaultdict(list)
         if politica == POLITICA_CRITERIOS:
             self.perfil = replace(self.perfil, usar_respaldo=False)
-        if politica != POLITICA_CRITERIOS and hist is not None and not hist.empty:
+        if hist is not None and not hist.empty:
             anteriores = hist.loc[
                 hist.asignacion.ge(self.inicio - pd.Timedelta(hours=HORAS_CARGA))
                 & hist.asignacion.lt(self.inicio)
             ]
             for r in anteriores.itertuples(index=False):
                 recientes[r.id_movil].append((r.asignacion - self.inicio).total_seconds() / 60)
-        if politica != POLITICA_CRITERIOS:
-            for m in flota:
-                m["carga_historial"] = recientes[m["id"]]
+        for m in flota:
+            m["carga_historial"] = recientes[m["id"]]
         motor.refrescar_cargas(self.flota, self.ahora)
 
     def log(self, evento, solicitud="", movil="", detalle=""):
@@ -85,17 +84,45 @@ class Turno:
     def cola(self):
         return sorted(self.pendientes, key=self._orden_solicitud)
 
-    def proponer(self, sid):
+    def proponer(self, sid, *, incluir_alternativas=False):
         if sid not in self.pendientes:
             raise ValueError("La solicitud debe estar en la cola.")
+        opciones = {"incluir_alternativas": True} if incluir_alternativas else {}
         return motor.recomendar(self.servicios[sid], self.flota, self.ahora, self.inicio, self.mundo,
-                                self.predictor, self.perfil, self.politica)
+                                self.predictor, self.perfil, self.politica, **opciones)
 
     def despachar(self, sid):
+        self._validar_orden_despacho(sid)
         plan = self.proponer(sid)
         if plan["estado"] == "EN_COLA":
             return plan
         self._aplicar(sid, plan)
+        return plan
+
+    def _validar_orden_despacho(self, sid):
+        if sid not in self.pendientes:
+            raise ValueError("La solicitud ya no está en la cola.")
+        for anterior in self.cola():
+            if anterior == sid:
+                return
+            if self.proponer(anterior)["estado"] == "ASIGNAR":
+                raise ValueError(f"{anterior} tiene prioridad para el siguiente despacho.")
+
+    def confirmar_despacho(self, sid, clave):
+        """Valida el turno y reconstruye el plan elegido antes de aplicarlo."""
+        self._validar_orden_despacho(sid)
+        principal = self.proponer(sid, incluir_alternativas=True)
+        if principal["estado"] != "ASIGNAR":
+            raise ValueError(principal["explicacion"])
+        plan = principal if clave == motor.clave_plan(principal) else principal["alternativas"].get(clave)
+        if plan is None:
+            raise ValueError("El plan seleccionado ya no está disponible. Revisa las opciones actualizadas.")
+
+        self._aplicar(sid, plan)
+        if plan is not principal:
+            moviles = ", ".join(a["movil"] for a in plan["asignaciones"])
+            recomendados = ", ".join(a["movil"] for a in principal["asignaciones"])
+            self.log("DESPACHO_MANUAL", sid, moviles, f"Recomendación de AURA · {recomendados}")
         return plan
 
     def _aplicar(self, sid, plan):
@@ -104,6 +131,7 @@ class Turno:
         for a in plan["asignaciones"]:
             m = unidades[a["movil"]]
             if (m["estado"] == "FUERA_SERVICIO" or m.get("reserva") or
+                    motor.compatibilidad(sol, m["tipo"]) == "NO_PERMITIDA" or
                     a["rol"] in ROLES_TRASLADO and m["tipo"] not in motor.AMBULANCIAS):
                 raise RuntimeError(f"Intento de asignación inválida para {sid}: {m['id']}")
             if a["tipo_opcion"] == "DESVIO" and (
@@ -187,13 +215,15 @@ class Turno:
         sol = self.servicios[sid]
         if sol["clase"] != "06" or sid not in self.pendientes:
             raise ValueError("La orientación telefónica del reto se registra para una solicitud 06 en cola.")
+        if sol.get("traslado_confirmado"):
+            raise ValueError("Revisa la prioridad con triaje antes de cerrar una solicitud con traslado confirmado.")
         self.pendientes.discard(sid)
         sol["estado_especial"] = "ORIENTADA"
         self.log("ORIENTACION_TELEFONICA", sid)
 
     def moviles_para_liberar(self):
-        return [m for m in self.flota if m["estado"] in ("EN_ATENCION", "EN_TRASLADO")
-                and (m.get("tramo") or {}).get("rol") != motor.ROL_ESTABILIZA]
+        activas = ("EN_ATENCION", "EN_TRASLADO")
+        return [m for m in self.flota if m["estado"] in activas and not motor.espera_relevo(m)]
 
     def registrar_liberacion(self, mid):
         movil = next((m for m in self.moviles_para_liberar() if m["id"] == mid), None)
@@ -206,53 +236,99 @@ class Turno:
         self.log("LIBERACION_REPORTADA", sid, mid, f"Disponible en {movil['zona']}.")
         self._activar_reservas()
 
-    def reclasificar(self, sid, clase, en_sitio=False, requiere_traslado=None):
+    def reclasificar(self, sid, clase, en_sitio=False, requiere_traslado=None, posible_traslado=None):
         sol = self.servicios[sid]
         if clase not in PRIORIDAD:
             raise ValueError(f"Clasificación desconocida: {clase}")
         if sol["cancelada_en"] is not None or sol["estado_especial"]:
             return
         if en_sitio and not self._llegadas(sid):
-            sol["pendiente_sitio"] = (clase, requiere_traslado)
+            sol["pendiente_sitio"] = (clase, requiere_traslado, posible_traslado)
             self.log("RECLASIFICACION_EN_ESPERA", sid, detalle="Se aplica al registrar la primera llegada.")
             return
         previa = sol["clase"]
         sol["clase"] = clase
         sol["pendiente_sitio"] = None
-        activas = self._comprometidas(sid)
+        if requiere_traslado is not None:
+            sol["traslado_confirmado"] = requiere_traslado
+            sol["posible_traslado"] = requiere_traslado if posible_traslado is None else posible_traslado
+        if previa != clase or requiere_traslado is not None:
+            self._quitar_reservas(sid)
+        sol.pop("es_traslado_reclasificacion", None)
         if previa not in motor.CRITICAS and clase in motor.CRITICAS:
             sol["inicio_critico"] = self.ahora
-        for m in activas:
-            m["clase_asignada"] = clase
-        amb = any(m["tipo"] in motor.AMBULANCIAS for m in activas)
-        vmd = [m for m in activas if m["tipo"] == "VMD"]
-        conserva_reserva = any(
-            m.get("reserva") and m["reserva"]["sol"]["id"] == sid for m in self.flota
-        )
-        if clase in motor.CRITICAS and (requiere_traslado is not False or not en_sitio):
-            if vmd and not amb and not conserva_reserva:
-                sol["es_traslado_reclasificacion"] = True
-                self.pendientes.add(sid)
-                for m in vmd:
-                    m["libre_en"] = math.inf
-            elif not activas and not self._llegadas(sid) and not conserva_reserva:
-                self.pendientes.add(sid)
-        elif clase not in motor.CRITICAS:
-            self._quitar_reservas(sid)
-            sol.pop("es_traslado_reclasificacion", None)
-            for m in activas:
-                t = m.get("tramo")
-                if en_sitio and t and m["estado"] == "EN_ATENCION":
-                    fin = max(self.ahora, t["fin_sitio_en"])
-                    t.update(centro_en=fin, fin_sitio_en=fin, fin_previsto_en=fin,
-                             zona_liberacion=t["destino"], km_traslado=0.0)
-                    m["libre_en"] = fin
-            if not activas and not self._llegadas(sid):
-                self.pendientes.add(sid)
-            else:
-                self.pendientes.discard(sid)
+        detalle = f"{previa} → {clase}"
+        if requiere_traslado is not None:
+            etiqueta = "Confirmado" if requiere_traslado else ("Posible" if posible_traslado else "No se prevé")
+            detalle += f" · Traslado {etiqueta.lower()}"
         self.log("RECLASIFICACION_EN_SITIO" if en_sitio else "RECLASIFICACION_TELEFONICA", sid,
-                 detalle=f"{previa} → {clase}")
+                 detalle=detalle)
+        self._revisar_moviles_reclasificados(sol, previa, en_sitio, requiere_traslado)
+
+    def _revisar_moviles_reclasificados(self, sol, previa, en_sitio, requiere_traslado):
+        sid, clase = sol["id"], sol["clase"]
+        confirmacion = sol.get("traslado_confirmado", False)
+        activas = self._comprometidas(sid)
+        avisos = []
+        for m in activas:
+            compatibilidad = motor.compatibilidad(sol, m["tipo"])
+            if compatibilidad == "NO_PERMITIDA":
+                mensaje = f"{m['id']} ({m['tipo']}) es incompatible con la prioridad o el traslado registrado."
+                if m["estado"] == "EN_RUTA":
+                    motor.liberar_movil(m, self.ahora, self.mundo, "RECLASIFICACION")
+                    mensaje += " Se retiró la asignación en ruta."
+                else:
+                    m["clase_asignada"] = clase
+                    mensaje += " El equipo continúa la atención o el traslado en curso."
+                avisos.append(mensaje)
+                self.log("REVISAR_MOVIL_RECLASIFICADA", sid, m["id"], mensaje)
+            else:
+                m["clase_asignada"] = clase
+                if compatibilidad == "NO_RECOMENDADA":
+                    mensaje = f"{m['id']} ({m['tipo']}) sigue asignada. Revisa su pertinencia con la prioridad {clase}."
+                    avisos.append(mensaje)
+                    self.log("REVISAR_MOVIL_RECLASIFICADA", sid, m["id"], mensaje)
+
+        activas = self._comprometidas(sid)
+        vmds = [m for m in activas if m["tipo"] == "VMD"]
+        ambulancias = [m for m in activas if m["tipo"] in motor.AMBULANCIAS
+                       and (m["estado"] == "EN_TRASLADO" or motor.compatibilidad(sol, m["tipo"]) != "NO_PERMITIDA")]
+        reserva = any(m.get("reserva") and m["reserva"]["sol"]["id"] == sid for m in self.flota)
+        relevo_critico = clase in motor.CRITICAS and bool(vmds) and (
+            requiere_traslado is not False or motor.posible_traslado(sol) or any(motor.espera_relevo(m) for m in vmds)
+        )
+        necesita_ambulancia = confirmacion or relevo_critico
+        if necesita_ambulancia and not ambulancias and activas:
+            sol["es_traslado_reclasificacion"] = True
+            if not reserva:
+                self.pendientes.add(sid)
+            mensaje = ("Traslado confirmado para prioridad 06. Solicita revisión a triaje." if clase == "06" else
+                       "Hace falta una ambulancia. Revisa el plan de traslado en la cola.")
+            self.log("TRASLADO_PENDIENTE", sid, detalle=mensaje)
+            for m in vmds:
+                if clase != "06" and m.get("tramo"):
+                    m["espera_relevo"] = True
+                    m["libre_en"] = math.inf
+        elif not activas and not self._llegadas(sid) and not reserva:
+            self.pendientes.add(sid)
+        elif not reserva:
+            self.pendientes.discard(sid)
+
+        for m in ambulancias:
+            tramo = m.get("tramo")
+            if not tramo or m["estado"] == "EN_TRASLADO":
+                continue
+            if confirmacion and tramo["rol"] not in ROLES_TRASLADO:
+                motor.actualizar_atencion(m, sol, self.ahora, self.mundo, self.perfil, "ATENCION_Y_TRASLADO")
+            elif en_sitio and not necesita_ambulancia and (
+                PRIORIDAD[clase] > PRIORIDAD[previa] or sol.get("posible_traslado") is False
+            ):
+                motor.actualizar_atencion(m, sol, self.ahora, self.mundo, self.perfil, "ATENCION")
+        if not necesita_ambulancia:
+            for m in vmds:
+                if motor.espera_relevo(m):
+                    motor.actualizar_atencion(m, sol, self.ahora, self.mundo, self.perfil, "ATENCION")
+        sol["avisos_reclasificacion"] = avisos
 
     def _registrar_llegadas(self):
         nuevas = [t for t in self.tramos if not t.get("llegada_registrada") and t["llegada_en"] <= self.ahora
@@ -263,14 +339,12 @@ class Turno:
             self.log("LLEGADA", sid, t["movil"], t["rol"])
             sol = self.servicios[sid]
             if sol["pendiente_sitio"]:
-                clase, traslado = sol["pendiente_sitio"]
-                self.reclasificar(sid, clase, en_sitio=True, requiere_traslado=traslado)
+                clase, traslado, *posible = sol["pendiente_sitio"]
+                self.reclasificar(sid, clase, en_sitio=True, requiere_traslado=traslado,
+                                  posible_traslado=posible[0] if posible else None)
             if t["tipo"] in motor.AMBULANCIAS:
                 for m in self._comprometidas(sid):
-                    activo = m.get("tramo")
-                    if m["tipo"] == "VMD" and activo and (
-                        activo["rol"] == motor.ROL_ESTABILIZA or math.isinf(m["libre_en"])
-                    ):
+                    if motor.espera_relevo(m):
                         motor.liberar_movil(m, self.ahora, self.mundo, "RELEVO_AMBULANCIA")
                         self.log("RELEVO_VMD", sid, m["id"], f"Llega {t['movil']}.")
 
@@ -307,13 +381,14 @@ class Turno:
             self._evento(tipo, datos)
         self._activar_reservas()
         if auto:
-            evaluadas = set()
             while True:
-                siguiente = next((sid for sid in self.cola() if sid not in evaluadas), None)
-                if siguiente is None:
+                for sid in self.cola():
+                    plan = self.proponer(sid)
+                    if plan["estado"] == "ASIGNAR":
+                        self._aplicar(sid, plan)
+                        break
+                else:
                     break
-                evaluadas.add(siguiente)
-                self.despachar(siguiente)
 
     def _siguiente(self):
         tiempos = [self.agenda[0][0]] if self.agenda else []

@@ -1,0 +1,29 @@
+{
+  "corte_validacion": "2026-04-09",
+  "corte_prueba": "2026-04-16",
+  "particiones": {
+    "entrenamiento": 4587,
+    "validacion": 1581,
+    "reajuste": 6169,
+    "prueba": 3650
+  },
+  "tramos_historicos": 10013,
+  "tramos_adicionales": 359,
+  "tramos_marcados_en_prueba": 69,
+  "iteraciones_ml": 208,
+  "criterio_empate_mae_min": 0.05,
+  "metodo_por_clase": {
+    "01": "Factor por tipo y clase",
+    "02": "Gradient boosting",
+    "07": "Matriz",
+    "03": "Matriz",
+    "06": "Matriz"
+  },
+  "python": "3.12.14",
+  "scikit_learn": "1.8.0",
+  "fuentes_sha256": {
+    "01_servicios_historicos.json": "047f202d8744dce60e1b7953d8640893435661584e964153d39fdf98a930d822",
+    "05_zonas_y_tiempos.xlsx": "c109e10a9ce49e8859882dc78d3fdd71ceca5ca791c798bb525ef03a0da41cf5",
+    "02_moviles_y_bases.json": "c701c645b49f236e0eed32792f3807a9f575a53f90ce3be6a19aa8cb1db9952f"
+  }
+}

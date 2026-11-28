@@ -108,11 +108,12 @@ def _resumir_tramos(tramos):
         "movil": primero["movil"] if primero else None,
         "llegada": primero["llegada_en"] if primero else None,
         "ambulancia": ambulancia,
-        "asignacion": min((t["activacion_en"] for t in tramos), default=None),
+        "asignacion": min((t.get("reserva_en", t["asignacion_en"]) for t in tramos), default=None),
+        "con_movil": bool(tramos),
         "costo": sum(c for _, c in km_costo) if costos_completos else None,
         "km": sum(k for k, _ in km_costo) if costos_completos else None,
         "costo_respuesta": sum(costos_respuesta),
-        "estabilizacion": any(t["rol"] == motor.ROL_ESTABILIZA for t in llegan),
+        "estabilizacion": any(t.get("rol_inicial", t["rol"]) == motor.ROL_ESTABILIZA for t in tramos),
     }
 
 
@@ -202,7 +203,7 @@ def comparar_escenario(mundo, predictor, hist, esc, id_esc, politica="aura"):
     for sid, sol in turno.servicios.items():
         cambios = eventos.loc[eventos.id_solicitud.eq(sid) & eventos.nueva_clasificacion.notna()]
         clase_kpi = cambios.iloc[-1].nueva_clasificacion if not cambios.empty else sol["clase_inicial"]
-        marca_critico = sol["llegada"] if sol["clase_inicial"] in motor.CRITICAS else None
+        marca_critico = sol["paso_despacho"] if sol["clase_inicial"] in motor.CRITICAS else None
         if marca_critico is None:
             crit = cambios.loc[cambios.nueva_clasificacion.isin(motor.CRITICAS), "minuto"]
             marca_critico = float(crit.min()) if len(crit) else None
@@ -211,11 +212,15 @@ def comparar_escenario(mundo, predictor, hist, esc, id_esc, politica="aura"):
             "escenario": id_esc, "solicitud": sid, "clase_inicial": sol["clase_inicial"], "clase": clase_kpi,
             "zona": sol["zona"], "llegada_solicitud": sol["llegada"], "objetivo_min": OBJETIVO_MIN[clase_kpi],
             "cancelada": sol["cancelada_en"] is not None, "tiene_referencia": sid in ids_fuente,
-            "reclasificada": sol["clase"] != sol["clase_inicial"],
+            "reclasificada": not cambios.empty, "inicio_critico_fuente": marca_critico,
         }
         for nombre, sim in (("aura", turno), ("cercania", cerca)):
             tramos = [t for t in sim.tramos if t["solicitud"] == sid]
             r = _resumir_tramos(tramos)
+            reserva = min((e["minuto"] for e in sim.bitacora if e["solicitud"] == sid and e["evento"] == "RESERVA"),
+                          default=None)
+            if reserva is not None and (r["asignacion"] is None or reserva < r["asignacion"]):
+                r["asignacion"] = reserva
             fila.update(_campos_comparacion(nombre, r, sol, tramos, sim.servicios[sid]["inicio_critico"]))
             if nombre == "aura":
                 fila["aura_estado"] = ("CANCELADA" if sol["cancelada_en"] is not None else
@@ -262,6 +267,7 @@ def _campos_comparacion(prefijo, r, sol, tramos, marca_critico):
         f"{prefijo}_tr_min": tr - sol["llegada"] if tr is not None else None,
         f"{prefijo}_ambulancia_min": amb - sol["llegada"] if amb is not None else None,
         f"{prefijo}_asignacion_min": asig - sol["paso_despacho"] if asig is not None else None,
+        f"{prefijo}_con_movil": r.get("con_movil", False),
         f"{prefijo}_espera_critica_min": _espera_critica(tramos, marca_critico),
         f"{prefijo}_km": r.get("km"), f"{prefijo}_costo": r.get("costo"),
         f"{prefijo}_costo_respuesta": r.get("costo_respuesta"),
@@ -293,10 +299,12 @@ def resumen(df, referencia="desp"):
     filas = []
     for clase, g in [("Total", df), *df.groupby("clase")]:
         par = g.loc[g.aura_tr_min.notna() & g[f"{referencia}_tr_min"].notna()]
+        km = par.dropna(subset=["aura_km", f"{referencia}_km"])
+        costos = par.dropna(subset=["aura_costo", f"{referencia}_costo"])
         fila = {
             "clase": clase, "solicitudes": len(g), "con_referencia": int(g.tiene_referencia.sum()),
             "llegadas_aura": int(g.aura_tr_min.notna().sum()), "llegadas_referencia": int(g[f"{referencia}_tr_min"].notna().sum()),
-            "pareadas": len(par), "canceladas": int(g.cancelada.sum()),
+            "pareadas": len(par), "pares_km": len(km), "pares_costo": len(costos), "canceladas": int(g.cancelada.sum()),
         }
         for nombre in ("aura", referencia):
             tr = par[f"{nombre}_tr_min"]
@@ -304,8 +312,8 @@ def resumen(df, referencia="desp"):
                 f"{nombre}_p90": tr.quantile(.90),
                 f"{nombre}_media": tr.mean(),
                 f"{nombre}_cumple_pct": 100 * tr.le(par.objetivo_min).mean(),
-                f"{nombre}_km": par[f"{nombre}_km"].mean(),
-                f"{nombre}_costo": par[f"{nombre}_costo"].mean(),
+                f"{nombre}_km": km[f"{nombre}_km"].mean(),
+                f"{nombre}_costo": costos[f"{nombre}_costo"].mean(),
                 f"{nombre}_costo_respuesta": par[f"{nombre}_costo_respuesta"].mean(),
             })
         filas.append(fila)

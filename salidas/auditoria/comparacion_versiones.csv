@@ -1,0 +1,17 @@
+﻿Indicador,Base común,AURA anterior,AURA final,Cercanía,Despachador del reto
+Tiempo de respuesta medio (min),56,17.918717,17.925950,17.516861,20.800792
+P90 del tiempo de respuesta (min),56,28.419167,28.419167,28.419167,32.706667
+Cumplimiento de llegada (%),56,92.857143,92.857143,92.857143,89.285714
+Tiempo de respuesta medio 01 (min),9,11.240717,11.240717,11.105677,12.382389
+P90 del tiempo de respuesta 01 (min),9,15.549314,15.549314,15.315617,18.110467
+Cumplimiento de llegada 01 (%),9,88.888889,88.888889,88.888889,66.666667
+Tiempo de respuesta medio 02 (min),11,18.751446,18.751446,17.922947,17.595193
+P90 del tiempo de respuesta 02 (min),11,27.375165,27.375165,27.375165,28.375165
+Cumplimiento de llegada 02 (%),11,72.727273,72.727273,72.727273,72.727273
+Distancia media en llegadas (km),54,6.119364,6.121587,6.075104,6.377654
+Costo estimado medio en llegadas (COP),54,137994.318437,138340.900443,145569.009861,159423.730849
+Costo medio hasta las llegadas (COP),56,43930.210888,44073.392932,43852.366069,43295.989554
+Casos críticos dentro de dos minutos,21,21.000000,21.000000,21.000000,21.000000
+Utilización durante los escenarios (%),22.500 minutos de flota,19.103103,19.377765,19.516480,
+CV medio de asignaciones por tipo,25 grupos escenario y tipo,2.035081,2.035081,2.036225,
+Tramos con pérdida de cobertura,14 escenarios,7.000000,7.000000,12.000000,

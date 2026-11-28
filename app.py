@@ -8,7 +8,7 @@ import streamlit as st
 from streamlit.components.v1 import declare_component
 
 from aura import motor
-from aura.config import MANCHESTER, MODELOS, NOMBRE_CLASE, OBJETIVO_MIN, POLITICA_CRITERIOS, RAIZ, ROL_TEXTO
+from aura.config import HORAS_CARGA, MANCHESTER, MODELOS, NOMBRE_CLASE, OBJETIVO_MIN, POLITICA_CRITERIOS, RAIZ, ROL_TEXTO
 from aura.datos import Mundo, historial_asignaciones, cargar_servicios
 from aura.direcciones import UbicadorDirecciones, nomenclatura
 from aura.mapa_openfreemap import ESTADOS, MAPA_WEB, instantanea
@@ -17,6 +17,27 @@ from aura.modelo import PredictorETA
 from aura.simulador import cargar_escenarios, evaluar_escenarios, iniciar_escenario, resumen
 from aura.turno import Turno
 
+MODIFICADORES_TRIAJE = (
+    "Embarazo con síntomas asociados",
+    "Enfermedad de base de alto riesgo",
+    "Evento en vía pública o trauma de alta energía",
+    "Dificultad de comunicación o información poco confiable",
+)
+ESTADOS_TRASLADO = {"Posible": (False, True), "Confirmado": (True, True), "No se prevé": (False, False)}
+KPI_RETO = (
+    ("01", "Tiempo de respuesta 01 (P90)", "p90_01_min", "llegadas_01", " min"),
+    ("02", "Tiempo de respuesta 02 (P90)", "p90_02_min", "llegadas_02", " min"),
+    ("03", "Cumplimiento del tiempo objetivo", "cumple_pct_de_llegadas", "llegadas", " %"),
+    ("04", "Espera mediana para asignación", "asignacion_mediana_min", "servicios_con_asignacion", " min"),
+    ("05", "Utilización de la flota", "utilizacion_pct", "minutos_flota", " %"),
+    ("06", "Desbalance medio por tipo (CV)", "cv_carga_medio_por_tipo", "grupos_carga_con_actividad", ""),
+    ("07", "Distancia media por servicio con móvil", "km_promedio_con_movil", "servicios_km_estimable", " km"),
+    ("08", "Costo medio por servicio con móvil", "costo_promedio_con_movil", "servicios_costo_estimable", " COP"),
+    ("09", "Cancelación por el usuario", "cancelaciones_pct", "solicitudes_fuente", " %"),
+    ("10", "Estabilización entre los casos críticos", "estabilizaciones_pct_criticos", "casos_criticos", " %"),
+    ("11", "Mediana de espera en el centro", "retencion_mediana_simulada_min", "traslados_con_liberacion_estimable", " min"),
+    ("12", "Reclasificaciones del escenario", "reclasificaciones_pct", "solicitudes_fuente", " %"),
+)
 st.set_page_config(page_title="AURA | Despacho", layout="wide")
 componente_mapa = declare_component("aura_openfreemap", path=str(MAPA_WEB))
 st.html(RAIZ / "aura" / "interfaz.css")
@@ -96,6 +117,12 @@ def ficha_solicitud(sol, mundo):
         st.text(f"Motivo de consulta: {sol['motivo']}")
     if sol.get("discriminador"):
         st.text(f"Discriminador recibido: {sol['discriminador']}")
+    if sol.get("traslado_confirmado"):
+        st.caption("Traslado confirmado")
+    elif motor.posible_traslado(sol):
+        st.caption("Posible traslado")
+    if sol.get("modificadores_triaje"):
+        st.caption("Factores informados a triaje · " + " · ".join(sol["modificadores_triaje"]))
     campos = [("Nombre", "nombre"), ("Documento / ID", "documento"), ("Teléfono", "telefono"), ("Edad (años)", "edad")]
     visibles = [(etiqueta, sol[clave]) for etiqueta, clave in campos if sol.get(clave) not in (None, "")]
     if visibles:
@@ -123,7 +150,7 @@ def limpiar_borrador_solicitud():
     if st.session_state.pop("limpiar_solicitud", False):
         for clave in ("direccion", "referencia", "municipio", "nombre", "documento", "telefono",
                       "edad", "motivo", "otro_motivo",
-                      "discriminador", "prioridad", "traslado", "espera"):
+                      "discriminador", "prioridad", "traslado", "espera", "modificadores"):
             st.session_state.pop(f"{clave}_solicitud", None)
         limpiar_sugerencia()
 
@@ -306,9 +333,23 @@ def formulario_solicitud(turno, mundo, ubicacion):
         edad = b.number_input("Edad (años)", min_value=0, value=None, step=1, key="edad_solicitud", disabled=bloqueado)
         st.markdown("#### Prioridad y despacho")
         clase, motivo, discriminador, falta_motivo = datos_triaje(bloqueado)
+        with st.expander("Factores que triaje puede revisar"):
+            factores = st.multiselect(
+                "Modificadores informados", MODIFICADORES_TRIAJE,
+                placeholder="Selecciona los factores informados", key="modificadores_solicitud", disabled=bloqueado,
+                on_change=elegir_pestana_mesa, args=("Solicitudes",),
+            )
+        if edad is not None and (edad < 1 or edad > 75):
+            factores = ["Edad menor de 1 año o mayor de 75", *factores]
+        if factores and not bloqueado:
+            st.warning("Informa estos factores a triaje para que revise la prioridad recibida.")
         a, b = st.columns(2)
-        traslados = {"Según motivo": None, "Confirmado": True, "No se prevé": False}
-        traslado = a.selectbox("Posible traslado", list(traslados), key="traslado_solicitud", disabled=bloqueado)
+        traslado = a.selectbox("Estado del traslado", ["Según motivo", *ESTADOS_TRASLADO],
+                                key="traslado_solicitud", disabled=bloqueado,
+                                on_change=elegir_pestana_mesa, args=("Solicitudes",))
+        confirmado, posible = ESTADOS_TRASLADO.get(traslado, (False, None))
+        if confirmado and clase == "06":
+            st.warning("El traslado confirmado requiere una revisión de la prioridad 06 por triaje.")
         desde = b.number_input("Minutos desde la solicitud", min_value=0, max_value=max(0, int(turno.ahora)),
                                key="espera_solicitud", disabled=bloqueado)
         if falta_motivo and not bloqueado:
@@ -325,7 +366,8 @@ def formulario_solicitud(turno, mundo, ubicacion):
         turno.ingresar({
             "id": sid, "clase": clase, "motivo": motivo, "discriminador": discriminador, **ubicacion,
             "nombre": nombre.strip(), "documento": documento.strip(), "telefono": telefono.strip(), "edad": edad,
-            "posible_traslado": traslados[traslado], "llegada": turno.ahora - desde,
+            "posible_traslado": posible, "traslado_confirmado": confirmado, "modificadores_triaje": factores,
+            "llegada": turno.ahora - desde,
         })
     except ValueError as error:
         st.error(str(error))
@@ -335,6 +377,64 @@ def formulario_solicitud(turno, mundo, ubicacion):
     st.session_state.accion = f"{sid} ingresó a la cola con prioridad {clase} en {mundo.nombre_zona[ubicacion['zona']]}."
     st.session_state.limpiar_solicitud = True
     st.rerun()
+
+
+def rotulo_plan(plan):
+    return " + ".join(f"{a['movil']} ({a['tipo']})" for a in plan["asignaciones"])
+
+
+def confirmar_despacho(sid, clave, eleccion_manual, selector):
+    elegir_pestana_mesa("Solicitudes")
+    if selector is not None and st.session_state.get(selector) != clave:
+        st.session_state.aviso_despacho = "La selección cambió. Revisa el plan y vuelve a confirmar."
+        return
+    try:
+        plan = st.session_state.turno.confirmar_despacho(sid, clave)
+    except ValueError as error:
+        st.session_state.aviso_despacho = str(error)
+        return
+    st.session_state.foco_mapa_solicitud = sid
+    mensaje = f"Despacho de {sid} confirmado."
+    if eleccion_manual:
+        mensaje += f" Selección manual · {rotulo_plan(plan)}."
+    st.session_state.accion = mensaje
+
+
+def mostrar_plan_despacho(sid, principal, primera, mundo):
+    clave_principal = motor.clave_plan(principal)
+    planes = {clave_principal: principal, **principal["alternativas"]}
+    rotulos = {clave: rotulo_plan(plan) for clave, plan in planes.items()}
+    rotulos[clave_principal] = "Recomendación de AURA · " + rotulos[clave_principal]
+    alcance = f"{st.session_state.mapa_revision}_{sid}"
+
+    elegida = clave_principal
+    selector = None
+    if sid == primera and len(planes) > 1:
+        selector = f"plan_despacho_{alcance}"
+        elegida = st.selectbox(
+            "Plan para confirmar", list(planes), format_func=rotulos.get, key=selector,
+            on_change=elegir_pestana_mesa, args=("Solicitudes",),
+        )
+    plan = planes[elegida]
+    st.info(plan["explicacion"])
+    for aviso in plan["advertencias"]:
+        st.warning(aviso)
+    mostrar_alternativas(plan["asignaciones"], mundo)
+    if sid != primera:
+        st.caption(f"{primera} tiene prioridad para el siguiente despacho.")
+    st.button(
+        "Confirmar despacho", type="primary", disabled=sid != primera, key=f"confirmar_despacho_{alcance}",
+        on_click=confirmar_despacho, args=(sid, elegida, elegida != clave_principal, selector),
+    )
+    if len(planes) > 1:
+        with st.expander("Comparar planes elegibles"):
+            tabla(pd.DataFrame([{
+                "Plan": rotulos[clave],
+                "Primera llegada desde la solicitud (min)": round(min(a["respuesta_min"] for a in p["asignaciones"]), 1),
+                "Costo acumulado hasta las llegadas (COP)": round(sum(a["costo_llegada"] for a in p["asignaciones"])),
+                "Zonas que pierden cobertura": sum(a["zonas_descubiertas"] for a in p["asignaciones"]),
+            } for clave, p in planes.items()]))
+    return plan
 
 
 def vista_mesa(mundo, predictor, hist, esc):
@@ -391,13 +491,16 @@ def vista_mesa(mundo, predictor, hist, esc):
     accion = st.session_state.pop("accion", None)
     if accion:
         st.success(accion)
+    aviso_despacho = st.session_state.pop("aviso_despacho", None)
+    if aviso_despacho:
+        st.warning(aviso_despacho)
     despacho, flota, historial, mapa = st.tabs(
         ["Solicitudes", "Flota y eventos", "Bitácora", "Mapa operativo"],
         default=st.session_state.get("pestana_mesa", "Solicitudes"),
     )
 
     cola = turno.cola()
-    planes = {sid: turno.proponer(sid) for sid in cola}
+    planes = {sid: turno.proponer(sid, incluir_alternativas=True) for sid in cola}
     seleccion_despacho = None
 
     with despacho:
@@ -432,30 +535,23 @@ def vista_mesa(mundo, predictor, hist, esc):
             plan = planes[sid]
             with st.container(border=True, key="solicitud_seleccionada"):
                 ficha_solicitud(sol, mundo)
+                for aviso in sol.get("avisos_reclasificacion", []):
+                    st.warning(aviso)
             st.caption(f"Objetivo {OBJETIVO_MIN[sol['clase']]} min desde la solicitud · "
                        f"Espera acumulada {formato(turno.ahora - sol['llegada'], 1, ' min')}")
-            st.info(plan["explicacion"])
-            for aviso in plan["advertencias"]:
-                st.warning(aviso)
-            seleccion = plan["asignaciones"]
-            if seleccion:
-                mostrar_alternativas(seleccion, mundo)
-                if sid != primera:
-                    st.caption(f"{primera} tiene prioridad para el siguiente despacho.")
-                if st.button("Confirmar despacho", type="primary", disabled=sid != primera):
-                    turno.despachar(sid)
-                    elegir_pestana_mesa("Solicitudes")
-                    st.session_state.foco_mapa_solicitud = sid
-                    st.session_state.accion = f"Despacho de {sid} confirmado."
-                    st.rerun()
-            if sol["clase"] == "06" and st.button("Registrar orientación telefónica"):
+            if plan["estado"] == "ASIGNAR":
+                planes[sid] = mostrar_plan_despacho(sid, plan, primera, mundo)
+            else:
+                st.info(plan["explicacion"])
+                for aviso in plan["advertencias"]:
+                    st.warning(aviso)
+            if sol["clase"] == "06" and st.button(
+                "Registrar orientación telefónica", disabled=sol.get("traslado_confirmado", False)
+            ):
                 turno.resolver_telefono(sid)
                 elegir_pestana_mesa("Solicitudes")
                 st.session_state.accion = f"Orientación de {sid} registrada."
                 st.rerun()
-            if plan["ranking"]:
-                with st.expander("Alternativas elegibles"):
-                    mostrar_alternativas(plan["ranking"][:8], mundo)
 
     with flota:
         vista_flota(turno, mundo)
@@ -494,6 +590,7 @@ def avanzar_desde_mapa(minutos=None):
 def vista_mapa(turno, mundo, planes, seleccion_despacho):
     st.subheader("Mapa operativo")
     st.caption("OpenFreeMap · Trayectos confirmados por calles · Avance con el reloj simulado")
+    st.caption("Para el despacho, AURA estima los minutos y el costo entre zonas. La distancia vial describe el trazo del mapa.")
     a, b, c = st.columns(3)
     a.button("Mapa: +1 minuto", width="stretch", on_click=avanzar_desde_mapa, args=(1,))
     b.button("Mapa: +5 minutos", width="stretch", on_click=avanzar_desde_mapa, args=(5,))
@@ -554,21 +651,22 @@ def mostrar_alternativas(opciones, mundo):
         "Móvil": a["movil"], "Tipo": a["tipo"], "Acción": a["tipo_opcion"],
         "Rol": ROL_TEXTO[a["rol"]], "Posición de salida": mundo.nombre_zona[a["origen"]],
         "Llegada desde ahora (min)": round(a["eta_total"], 1),
-        "Respuesta total (min)": round(a["respuesta_min"], 1), "Km estimados": round(a["dist_km"], 2),
+        "Respuesta total (min)": round(a["respuesta_min"], 1), "Km de la matriz": round(a["dist_km"], 2),
         "Costo hasta llegada (COP)": round(a["costo_llegada"]),
         "Costo total estimado (COP)": round(a["costo"]) if a["costo"] is not None else None,
-        "Servicios asignados": a["carga"],
+        f"Asignaciones últimas {HORAS_CARGA} h": a["carga"],
         "Zonas que pierden cobertura": a.get("zonas_descubiertas", 0),
     } for a in opciones]))
 
 
 def vista_flota(turno, mundo):
     st.subheader("Estado de la flota")
+    st.caption(f"La carga combina el histórico y las asignaciones activadas durante las últimas {HORAS_CARGA} horas del reloj simulado.")
     tabla(pd.DataFrame([{
         "Móvil": m["id"], "Tipo": m["tipo"], "Estado": m["estado"],
         "Posición aproximada": mundo.nombre_zona[motor.posicion_actual(m, turno.ahora, mundo)],
         "Servicio activo": m["asignado_a"], "Reserva": m["reserva"]["sol"]["id"] if m["reserva"] else None,
-        "Servicios asignados": m["carga"],
+        f"Asignaciones últimas {HORAS_CARGA} h": m["carga"],
         "Liberación (min)": (formato(m["libre_en"] - turno.ahora, 1) if math.isfinite(m["libre_en"])
                              else "Por confirmar") if m["estado"] in ("EN_ATENCION", "EN_TRASLADO", "EN_RUTA") else "—",
     } for m in turno.flota]), height=335)
@@ -596,24 +694,77 @@ def vista_flota(turno, mundo):
     st.subheader("Actualizar una solicitud")
     mantener_flota = {"on_change": elegir_pestana_mesa, "args": ("Flota y eventos",)}
     sid = st.selectbox("Solicitud activa", activas, **mantener_flota)
+    sol = turno.servicios[sid]
     with st.expander("Datos de la solicitud"):
-        ficha_solicitud(turno.servicios[sid], mundo)
+        ficha_solicitud(sol, mundo)
+    for aviso in sol.get("avisos_reclasificacion", []):
+        st.warning(aviso)
+    if sid in turno.pendientes and sol.get("es_traslado_reclasificacion"):
+        if sol["clase"] == "06":
+            st.warning("Traslado confirmado con prioridad 06. Solicita revisión a triaje.")
+        else:
+            st.info("Hay un traslado pendiente. Revisa el plan en Solicitudes.")
     a, b, c = st.columns(3)
-    clase = a.selectbox("Nueva prioridad", NOMBRE_CLASE, format_func=rotulo_prioridad, **mantener_flota)
+    clave_actualizacion = f"{st.session_state.mapa_revision}_{sid}_{sol['clase']}"
+    clase = a.selectbox("Nueva prioridad", list(NOMBRE_CLASE), index=list(NOMBRE_CLASE).index(sol["clase"]),
+                        key=f"actualizar_prioridad_{clave_actualizacion}", format_func=rotulo_prioridad, **mantener_flota)
     origen = b.selectbox("Origen del cambio", ["Telefónico", "En sitio"], **mantener_flota)
-    traslado = c.checkbox("Traslado indicado en el escenario", value=True, **mantener_flota)
+    traslado = c.selectbox("Actualizar traslado", ["Conservar estado", *ESTADOS_TRASLADO],
+                           key=f"actualizar_traslado_{clave_actualizacion}", **mantener_flota)
     a, b = st.columns(2)
     if a.button("Registrar reclasificación"):
         elegir_pestana_mesa("Flota y eventos")
-        turno.reclasificar(sid, clase, en_sitio=origen == "En sitio", requiere_traslado=traslado)
+        confirmado, posible = ESTADOS_TRASLADO.get(traslado, (None, None))
+        turno.reclasificar(sid, clase, en_sitio=origen == "En sitio",
+                           requiere_traslado=confirmado, posible_traslado=posible)
         turno.avanzar(turno.ahora, automatico=False)
-        st.session_state.accion = f"Reclasificación de {sid} registrada."
+        st.session_state.accion = (f"Reclasificación de {sid} pendiente de la primera llegada."
+                                   if sol["pendiente_sitio"] else f"Reclasificación de {sid} registrada.")
         st.rerun()
     if b.button("Cancelar solicitud"):
         elegir_pestana_mesa("Flota y eventos")
         turno.cancelar(sid)
         st.session_state.accion = f"Cancelación de {sid} registrada."
         st.rerun()
+
+
+def vista_indicadores(resultados, caso):
+    kpis, carga = indicadores(resultados)
+    kpis = kpis.loc[kpis.grupo.eq(caso or "Total")].set_index("politica")
+    politica = st.selectbox(
+        "Política para ver los indicadores", list(kpis.index),
+        on_change=elegir_pestana_escenarios, args=("Indicadores",),
+    )
+    fila = kpis.loc[politica]
+    unidades_base = {"05": " min de flota", "06": " grupos escenario y tipo", "11": " traslados"}
+    tabla(pd.DataFrame([{
+        "Código": f"KPI-{codigo}", "Indicador": nombre, "Resultado": formato(fila[col], 2, unidad),
+        "Base de cálculo": formato(fila[base], 0, unidades_base.get(codigo, " solicitudes")),
+    } for codigo, nombre, col, base, unidad in KPI_RETO]))
+    st.caption("Fuente de las definiciones · 07_indicadores.xlsx. Los costos y kilómetros usan los servicios con móvil "
+               "y datos estimables. La utilización y el balance se miden durante la duración publicada del escenario.")
+    if politica == "Despachador":
+        st.caption("La referencia del despachador aporta decisiones de asignación. La ocupación de la flota se observa en las simulaciones.")
+    else:
+        detalle = carga.loc[carga.politica.eq(politica)]
+        if caso:
+            detalle = detalle.loc[detalle.escenario.eq(caso)]
+        with st.expander("Carga y utilización por tipo de móvil"):
+            st.caption("El CV divide la desviación estándar entre el promedio de servicios por móvil del mismo tipo. "
+                       "Un grupo sin asignaciones queda sin CV.")
+            tabla(detalle.drop(columns="politica").rename(columns={
+                "escenario": "Escenario", "tipo": "Tipo", "moviles": "Móviles", "media_servicios": "Servicios por móvil",
+                "cv_carga": "CV de carga", "utilizacion_pct": "Utilización (%)", "minutos_flota": "Minutos de flota",
+            }).round(2))
+    st.caption(f"Meta de asignación crítica en dos minutos · {int(fila.criticos_asignados_en_2_min)} de "
+               f"{int(fila.casos_criticos)} casos con prioridad 01 o 02.")
+    if politica == "AURA" and not resultados["violaciones"].empty:
+        st.caption("Solicitudes fuera de la meta de asignación en dos minutos")
+        tabla(resultados["violaciones"].round(2))
+
+
+def elegir_pestana_escenarios(nombre):
+    st.session_state.pestana_escenarios = nombre
 
 
 def vista_escenarios(version, esc):
@@ -636,12 +787,17 @@ def vista_escenarios(version, esc):
     c3.metric("Cumplimiento AURA", formato(total.aura_cumple_pct, 1, " %"),
               formato(total.aura_cumple_pct - total[f"{ref}_cumple_pct"], 1, " pp"))
     st.caption("Métricas pareadas con el mismo estimador de viaje. La llegada se mide desde la solicitud.")
-    comparativo, detalle, eventos, kpis = st.tabs(["Comparativo", "Solicitudes", "Eventos", "Indicadores"])
+    comparativo, detalle, eventos, kpis = st.tabs(
+        ["Comparativo", "Solicitudes", "Eventos", "Indicadores"],
+        default=st.session_state.get("pestana_escenarios", "Comparativo"),
+    )
     with comparativo:
         columnas = {"clase": "Prioridad", "solicitudes": "Solicitudes", "pareadas": "Pareadas",
                     "aura_p90": "P90 AURA (min)", f"{ref}_p90": "P90 referencia (min)",
                     "aura_cumple_pct": "Cumple AURA (%)", f"{ref}_cumple_pct": "Cumple referencia (%)",
+                    "pares_km": "Pares con kilómetros",
                     "aura_km": "Km AURA", f"{ref}_km": "Km referencia",
+                    "pares_costo": "Pares con costo",
                     "aura_costo": "COP AURA", f"{ref}_costo": "COP referencia"}
         tabla(r.reset_index()[list(columnas)].rename(columns=columnas).round(2))
     with detalle:
@@ -653,14 +809,13 @@ def vista_escenarios(version, esc):
         st.download_button("Descargar comparación por solicitud",
                            solicitudes.to_csv(index=False).encode("utf-8-sig"), "comparacion_por_solicitud.csv")
     with eventos:
-        simulador = st.radio("Bitácora", ["aura", "cercania"], format_func=lambda k: k.capitalize(), horizontal=True)
+        simulador = st.radio(
+            "Bitácora", ["aura", "cercania"], format_func=lambda k: k.capitalize(), horizontal=True,
+            on_change=elegir_pestana_escenarios, args=("Eventos",),
+        )
         tabla(d["eventos"].query("politica == @simulador").round({"minuto": 2}), height=420)
     with kpis:
-        k, _ = indicadores(d)
-        tabla(k.loc[k.grupo.eq(caso or "Total")].round(2))
-        if not d["violaciones"].empty:
-            st.caption("Solicitudes fuera de la meta de asignación en dos minutos")
-            tabla(d["violaciones"].round(2))
+        vista_indicadores(d, caso)
 
 
 def vista_modelo():

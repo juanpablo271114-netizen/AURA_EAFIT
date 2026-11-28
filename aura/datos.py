@@ -8,6 +8,7 @@ le enseña al modelo cuánto cambia.
 import json
 import pandas as pd
 
+from .calendario import festivos_colombia
 from .config import (ARCH_SERVICIOS, ARCH_FLOTA, ARCH_ZONAS, UMBRAL_ATIPICO_MIN, HORAS_CARGA)
 
 
@@ -17,7 +18,8 @@ from .config import (ARCH_SERVICIOS, ARCH_FLOTA, ARCH_ZONAS, UMBRAL_ATIPICO_MIN,
 class Mundo:
     """Guarda todo lo geográfico y la flota base. Se crea una vez y se reutiliza."""
 
-    def __init__(self):
+    def __init__(self, *, usar_festivos=True):
+        self.usar_festivos = usar_festivos
         with pd.ExcelFile(ARCH_ZONAS) as x:
             zonas = x.parse("zonas")
             matriz = x.parse("matriz_tiempos")
@@ -43,16 +45,16 @@ class Mundo:
 
     # ---- tiempo / tráfico ----
     @staticmethod
-    def tipo_dia(ts):
-        """Lunes-viernes, sábado o domingo/festivo (festivos no incluidos: mejora pendiente)."""
-        if ts.dayofweek == 6:
+    def tipo_dia(ts, *, usar_festivos=True):
+        """Aplica las franjas del archivo 05 a la fecha local del turno."""
+        if ts.dayofweek == 6 or (usar_festivos and ts.date() in festivos_colombia(ts.year)):
             return "DOMINGO_FESTIVO"
         if ts.dayofweek == 5:
             return "SABADO"
         return "LUNES_A_VIERNES"
 
     def factor(self, ts):
-        return self.factores[(self.tipo_dia(ts), ts.hour)]
+        return self.factores[(self.tipo_dia(ts, usar_festivos=self.usar_festivos), ts.hour)]
 
     def eta_matriz(self, zona_o, zona_d, ts):
         """Fórmula oficial del README: tiempo_valle x factor_tráfico."""

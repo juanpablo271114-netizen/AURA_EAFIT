@@ -1,97 +1,10 @@
-# AURA en Streamlit Community Cloud
+# AURA · Versión validada tras la auditoría funcional
 
-AURA es el simulador académico de despacho del reto EAFIT. Este paquete incluye la aplicación, los escenarios, el modelo ETA entrenado y el mapa con rutas por calles. Para la demostración usa los escenarios incluidos o ingresa datos ficticios en la mesa.
+Simulador académico de asignación de móviles del reto EstudIA EAFIT. El paquete incluye la aplicación Streamlit, el mapa, los datos ficticios del reto, el estimador de viaje entrenado y las salidas de validación.
 
-## Registro de solicitudes
+## Ejecutar en Windows
 
-1. En **Mesa de despacho → Solicitudes**, elige **Ubicar por**. En **Dirección**, escribe la nomenclatura y el municipio, y pulsa **Buscar dirección**. Si hay varias coincidencias, selecciona la que corresponde. Si el proveedor ubica la dirección en un tramo de vía, revisa las coordenadas y marca **Confirmo el punto aproximado**.
-2. También puedes ingresar **Coordenadas** o elegir una **Zona operativa** del catálogo. Con el catálogo, el mapa usa el centroide de la zona seleccionada.
-3. El aviso verde **Zona para estimar tiempo y costo** identifica el código que usará AURA. Con un punto registrado, la zona corresponde al centroide más cercano entre los 62 del reto. El aviso amarillo **Comuna de la dirección** aparece si la referencia territorial de la búsqueda difiere de la zona operativa. El destino de la ruta en el mapa es el punto localizado o ingresado.
-4. Al obtener una zona, se habilitan los **Datos de atención** y el registro del triaje. El catálogo contiene los 28 motivos y las 38 relaciones del documento 03, sección 2.2. Si el motivo tiene varios discriminadores, puedes elegir el criterio informado por triaje. Registra la **Prioridad recibida de triaje** para agregar la solicitud. **Otro motivo de consulta** abre un campo de texto libre.
-
-La búsqueda consulta la nomenclatura y el municipio. Los datos de atención se usan en la ficha del turno simulado. El modelo ETA calcula con las zonas y los datos del despacho.
-
-## 1. Extrae el ZIP y crea el repositorio
-
-1. Extrae **AURA_Streamlit_Ubicacion_Triaje.zip** en una carpeta nueva. Abre en el Explorador de Windows la carpeta que contiene `app.py` y `requirements.txt`.
-2. Inicia sesión en GitHub y crea un repositorio llamado `aura-eafit`. Elige **Public** si quieres que la demo sea accesible mediante el enlace, o **Private** si quieres gestionar el acceso. Deja vacías las opciones de README, licencia y archivo .gitignore. Pulsa **Create repository** y copia su URL HTTPS.
-
-En el repositorio deben quedar `app.py`, `requirements.txt` y `.streamlit/config.toml` en la raíz, junto con las carpetas `aura`, `data`, `modelos` y `salidas`. Sube el contenido extraído. Streamlit toma el código desde esa estructura. [Crear un repositorio e importar código](https://docs.github.com/en/migrations/importing-source-code/using-the-command-line-to-import-source-code/adding-locally-hosted-code-to-github) · [Organización de archivos en Streamlit](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/file-organization).
-
-## 2. Sube los archivos desde Windows
-
-1. En la barra de direcciones del Explorador escribe `cmd` y pulsa **Enter**. Ejecuta `dir /a` para confirmar que estás en la carpeta donde está `app.py`.
-2. Ejecuta `git --version`. Si CMD no reconoce el comando, instala [Git para Windows](https://git-scm.com/install/windows), cierra CMD y ábrelo otra vez.
-3. Copia estos comandos uno por uno. En la URL del repositorio cambia `TU_USUARIO` por tu usuario de GitHub o pega la URL del paso anterior.
-
-```bat
-git init -b main
-git add .
-git status --short
-git commit -m "Publicar AURA en Streamlit"
-git remote add origin https://github.com/TU_USUARIO/aura-eafit.git
-git push -u origin main
-```
-
-Si Git muestra **Author identity unknown**, configura tu identidad en esa carpeta y repite `git commit`.
-
-```bat
-git config user.name "Tu nombre"
-git config user.email "tu-correo-de-github@ejemplo.com"
-```
-
-En el primer `push`, autoriza GitHub si se abre el navegador. Después actualiza la página del repositorio y comprueba que la rama `main` muestra `app.py` en el primer nivel. Revisa también que aparezcan `modelos/eta_modelo.joblib` y `.streamlit/config.toml`. [Autenticación de Git en Windows](https://docs.github.com/en/get-started/git-basics/caching-your-github-credentials-in-git).
-
-## 3. Publica la aplicación
-
-1. Entra a [Streamlit Community Cloud](https://share.streamlit.io/) con tu cuenta. Si aún no vinculaste GitHub, selecciona **Connect GitHub account** y autoriza Streamlit en GitHub.
-2. Selecciona **Create app** y la opción **Yup, I have an app** para desplegar desde GitHub.
-3. Completa los campos con estos valores. Sustituye `TU_USUARIO` por tu cuenta.
-
-| Campo | Valor |
-|---|---|
-| Repository | `TU_USUARIO/aura-eafit` |
-| Branch | `main` |
-| Main file path | `app.py` |
-| App URL | El subdominio que quieras usar o el sugerido |
-| Advanced settings → Python version | `3.12` |
-| Advanced settings → Secrets | Déjalo vacío |
-
-4. Pulsa **Save** en **Advanced settings** y luego **Deploy**. Espera la instalación y abre la URL que termina en `.streamlit.app`. [Despliegue en Community Cloud](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy).
-
-Si el repositorio es privado, en la configuración de tu espacio de Streamlit abre **Settings → Linked accounts → Source control → Connect here** y concede el acceso que solicita GitHub. Necesitas permisos de administración sobre el repositorio que vas a desplegar. [Vincular GitHub y autorizar repositorios privados](https://docs.streamlit.io/deploy/streamlit-community-cloud/get-started/connect-your-github-account).
-
-## 4. Comprueba que la demo funciona
-
-1. Abre **Mesa de despacho** y confirma que la barra lateral muestra **ETA híbrido validado**.
-2. En **Escenarios**, revisa la comparación y abre **Validación ETA** para comprobar que se muestran las métricas y las curvas.
-3. Para probar las calles, vuelve a la mesa. Busca `Calle 44 # 52-165, Medellín` o elige **Ubicar por → Coordenadas** y usa latitud `6.245142` y longitud `-75.573178`. Registra la prioridad de un caso ficticio, agrega la solicitud y confirma el despacho. Abre **Mapa operativo → Trayecto** y comprueba la línea por calles y la distancia vial. El fondo usa OpenFreeMap y la ruta se consulta en OSRM. El reloj y el ETA corresponden a la simulación de AURA.
-
-La consulta de ruta envía al proveedor el origen y el destino en coordenadas. Si la consulta falla, el mapa muestra un segmento aproximado y ofrece **Reintentar rutas**.
-
-## 5. Actualiza o diagnostica el despliegue
-
-Para actualizar un repositorio existente, copia los archivos de esta entrega a la carpeta del proyecto que ya tiene Git. Abre CMD en esa carpeta. Ejecuta cada comando en una línea y pulsa Enter.
-
-```bat
-git status --short
-git add README.md app.py aura/direcciones.py aura/mapa_openfreemap.py aura/mapa_web/mapa.js data/motivos_consulta.json
-git commit -m "Mejorar ubicacion y triaje de solicitudes"
-git push
-```
-
-Streamlit recoge los cambios de la rama conectada. Si el arranque falla, abre **Manage app** y revisa el primer error en el registro. [Actualizaciones de código y dependencias](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy).
-
-| Problema | Qué revisar |
-|---|---|
-| El repositorio no aparece | Escribe `TU_USUARIO/aura-eafit` y verifica la cuenta de GitHub conectada y sus permisos. |
-| Streamlit no encuentra `app.py` | Selecciona `main` y confirma que `app.py` esté en la raíz de esa rama. |
-| Error al instalar o cargar el modelo | Selecciona Python 3.12, conserva las versiones de `requirements.txt` e incluye `modelos/eta_modelo.joblib`. |
-| Se ve la mesa, pero faltan las calles o la ruta | Abre **Mapa operativo** en Chrome o Edge con conexión a Internet. Usa **Reintentar** para el fondo o **Reintentar rutas** para el trayecto. |
-
-### Abrir el mismo paquete en Windows
-
-Desde la carpeta extraída, usa Python 3.12 y ejecuta estos comandos en CMD. Abre la **Local URL** que aparezca en la terminal.
+Abre CMD en la carpeta descomprimida donde están `app.py` y `requirements.txt`. La versión verificada de Python es 3.12.
 
 ```bat
 python --version
@@ -99,3 +12,69 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe -m streamlit run app.py
 ```
+
+Abre la URL local que muestra Streamlit. Para el mapa y el buscador se requiere acceso a sus proveedores. Los escenarios del reto se pueden practicar desde **Mesa de despacho → Configurar turno y reloj**.
+
+## Actualizar el despliegue
+
+Copia el contenido del ZIP a la carpeta del repositorio de AURA y conserva sus rutas. Deben quedar `app.py`, `requirements.txt` y las carpetas `.streamlit`, `aura`, `data`, `modelos` y `salidas` en la raíz. En GitHub, confirma los archivos en la rama que usa Streamlit, normalmente `main`. En Streamlit Community Cloud, el punto de entrada es `app.py` y la versión de Python recomendada es 3.12.
+
+## Probar el despacho
+
+1. En **Solicitudes**, busca la dirección con su nomenclatura y municipio. Si la búsqueda encuentra varios puntos, elige el correspondiente. Para una ubicación aproximada, revisa el punto antes de confirmarlo. AURA usa la zona operativa más cercana del reto para las estimaciones y el punto encontrado como destino del mapa.
+2. Registra la prioridad recibida de triaje. El motivo y el discriminador pueden completar una prioridad de referencia. Los modificadores informados o la edad inferior a un año o superior a 75 muestran un aviso para consultar con triaje.
+3. En **Estado del traslado**, selecciona **Posible**, **Confirmado** o **No se prevé**. **Según motivo** aplica la referencia operativa del reto. Una solicitud 06 con traslado confirmado queda para revisión de triaje. Un vehículo médico domiciliario (VMD) puede estabilizar un caso crítico y la ambulancia realiza el traslado.
+4. Agrega la solicitud. En **Plan para confirmar**, el operador puede elegir entre planes elegibles cuando hay más de uno. **Comparar planes elegibles** muestra tiempos, costo y cobertura. Al confirmar se revalidan la cola, los móviles y sus roles. La bitácora registra la selección cuando difiere de la recomendación.
+5. En **Flota y eventos**, registra la nueva prioridad y el estado del traslado cuando haya un cambio. Una asignación en ruta que resulte incompatible se retira. Si el móvil ya atiende o traslada, se conserva el servicio en curso y se indica qué revisar. Cuando procede, se agrega el traslado pendiente a la cola.
+
+## Cambios de la auditoría
+
+| Hallazgo | Aplicación |
+|---|---|
+| Carga de trabajo | Ventana móvil de ocho horas con asignaciones previas al inicio del turno y activaciones simuladas. Entre unidades del mismo tipo y cobertura con llegadas a menos de tres minutos de la más rápida comparable, influye la menor carga. El costo sigue visible para elegir. |
+| Traslado y reclasificación | Estado de traslado diferenciado, capacidad de transporte limitada a ambulancias compatibles y revisión de las asignaciones cuando cambia la prioridad. |
+| Decisión humana y cola | Selección de planes completos, incluido el relevo aplicable. La confirmación y el despacho directo del simulador respetan la prioridad y el orden de llegada entre solicitudes asignables. |
+| Triaje | Avisos de los modificadores documentados en la sección 2.3 del archivo 03. La prioridad la informa triaje. |
+| Indicadores | Doce indicadores del archivo 07 adaptados al simulador, con base de cálculo visible. La comparación de flota usa la duración publicada de cada escenario y agrupa móviles por tipo. |
+| Ubicación y tráfico | El desvío parte de la posición estimada del turno y aplica la zona operativa de ese punto. El calendario aplica la franja dominical a los festivos nacionales de Colombia. |
+| Reproducibilidad | Código de entrenamiento híbrido, protocolo, selección por prioridad y curva de aprendizaje comprobados frente a las salidas entregadas. |
+
+El mapa de OpenFreeMap muestra la cartografía y consulta el trazado por calles en OSRM. La distancia del trazo se presenta junto a la distancia de la matriz para distinguir las fuentes. El ETA, los costos y la decisión usan los datos operativos por zona del reto. El punto de un desvío es una interpolación del turno. Si falla el proveedor de rutas, el mapa muestra el segmento provisional y permite reintentar.
+
+El calendario usa el artículo 1 de la [Ley 51 de 1983](https://www.funcionpublica.gov.co/eva/gestornormativo/norma.php?i=4954). La reproducción del entrenamiento usa el perfil de tráfico original del modelo. Las cifras de prueba del ETA corresponden a ese protocolo.
+
+## Resultados de la validación
+
+Los escenarios contienen 58 solicitudes. La tabla usa las 56 que tienen primera llegada en las cuatro alternativas. El costo de servicio usa los 54 casos de ese conjunto con costo estimable en las cuatro. Son valores ficticios.
+
+| Indicador | Base común | AURA anterior | AURA final | Cercanía | Despachador del reto |
+|---|---:|---:|---:|---:|---:|
+| Respuesta media desde la solicitud | 56 llegadas | 17,92 min | 17,93 min | 17,52 min | 20,80 min |
+| Cumplimiento del objetivo de llegada | 56 llegadas | 92,86 % | 92,86 % | 92,86 % | 89,29 % |
+| Costo medio estimado del servicio | 54 casos | $137.994 | $138.341 | $145.569 | $159.424 |
+| Asignaciones críticas en dos minutos | 21 casos | 21 | 21 | 21 | 21 |
+| Tramos que dejaron zonas sin cobertura | 14 escenarios | 7 | 7 | 12 | — |
+
+El indicador de balance no mostró una reducción frente a la versión anterior en los escenarios cortos. El CV por tipo se compara en los grupos con actividad en las políticas evaluadas. El desglose por escenario y tipo se encuentra en `salidas/auditoria/carga_por_tipo.csv`. La ocupación de la flota del despachador de referencia queda sin valor porque el Excel contiene decisiones puntuales. El archivo `salidas/auditoria/comparacion_versiones.csv` detalla las muestras comunes y las demás comparaciones.
+
+La pequeña variación de tiempos frente a AURA anterior proviene del replay de las reglas operativas. El mismo archivo de modelo se incluye en la versión final. Su evaluación original registró **2,49 min** de error absoluto medio y **87,07 %** de estimaciones dentro de ±5 min, sobre 3.650 viajes de prueba. Estas cifras describen la estimación del tiempo de viaje. Las comparaciones de despacho corresponden al ejercicio simulado.
+
+## Reproducir los resultados
+
+El replay usa los archivos 02, 05 y 06 del reto y las definiciones del archivo 07. Produce bitácora, tramos, utilización, indicadores y comparaciones. Para comprobar las pruebas de la aplicación, instala también las dependencias de validación.
+
+```bat
+.venv\Scripts\python.exe -m pip install -r requirements-validacion.txt
+.venv\Scripts\python.exe 02_evaluar_escenarios.py --salida salidas/auditoria
+.venv\Scripts\python.exe -m unittest discover -s pruebas
+.venv\Scripts\python.exe test_reglas.py
+node --test pruebas/test_rutas.js
+```
+
+La reproducción del estimador usa el histórico de asignaciones y trayectos del archivo 01 y las tablas del archivo 05. El entrenamiento y la prueba se separan por fecha. Guarda las nuevas salidas en una carpeta aparte para comparar los resultados con `salidas/entrenamiento`.
+
+```bat
+.venv\Scripts\python.exe 01_preparar_y_entrenar.py --salida salidas/reproduccion --modelo salidas/reproduccion/eta_modelo.joblib
+```
+
+La ejecución local de verificación reprodujo las métricas originales, la selección por prioridad, el protocolo y la curva de aprendizaje. Las pruebas en navegador ejercitan, con respuestas de geocodificación y rutas controladas, el flujo de registro, el traslado, la reclasificación, la elección manual y el mapa. La disponibilidad de proveedores depende de la conexión y del entorno de despliegue.

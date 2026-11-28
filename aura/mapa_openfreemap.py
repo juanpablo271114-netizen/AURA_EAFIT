@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 
 from . import motor
-from .config import MANCHESTER, POLITICA_CRITERIOS
+from .config import HORAS_CARGA, MANCHESTER
 from .direcciones import latlon_area
 
 MAPA_WEB = Path(__file__).with_name("mapa_web")
@@ -65,7 +65,8 @@ def _proyectar_movil(movil, turno, coordenadas):
     if estado == "EN_ATENCION":
         return sitio, "Punto de la dirección" if punto else "Centroide de la zona operativa", None
     if estado == "EN_RUTA":
-        origen, destino = coordenadas[tramo["origen"]], sitio
+        salida = tramo.get("punto_salida")
+        origen, destino = (lonlat(*salida) if salida is not None else coordenadas[tramo["origen"]]), sitio
         inicio, fin = tramo["salida_en"], tramo["llegada_en"]
     else:
         origen, destino = sitio, coordenadas[tramo["zona_liberacion"]]
@@ -107,10 +108,13 @@ def _estado_servicio(turno, sid, movil_activa, reserva):
 
 
 def _linea_plan(id_, a, coordenadas, solicitud, servicio, **extras):
+    punto = a.get("punto_salida")
+    origen = lonlat(*punto) if punto is not None else coordenadas[a["origen"]]
     return _feature(
-        id_, "LineString", [coordenadas[a["origen"]], _punto_direccion(servicio) or coordenadas[a["destino"]]],
+        id_, "LineString", [origen, _punto_direccion(servicio) or coordenadas[a["destino"]]],
         movil=a["movil"], solicitud=solicitud, rol=a["rol"], tipo_opcion=a["tipo_opcion"],
-        eta_min=_minutos(a["eta_total"]), respuesta_min=_minutos(a["respuesta_min"]), **extras,
+        eta_min=_minutos(a["eta_total"]), respuesta_min=_minutos(a["respuesta_min"]),
+        km_matriz=round(a["km_respuesta"], 2), **extras,
     )
 
 
@@ -166,7 +170,7 @@ def instantanea(turno, *, tipos=None, estados=None, clases=None, territorio=None
             mid, "Point", xy, **info(z), tipo=tipo, estado=estado, etiqueta=etiqueta, color=color,
             disponible=estado in motor.ESTADOS_LIBRES and not reserva, servicio=movil["asignado_a"],
             reserva=sid_reserva, carga=int(movil["carga"]), liberacion_min=liberacion, precision=precision,
-            periodo_carga="Turno simulado" if turno.politica == POLITICA_CRITERIOS else "Últimas 8 horas",
+            periodo_carga=f"Últimas {HORAS_CARGA} horas",
         ))
         if desplazamiento is not None and (clases is None or movil["clase_asignada"] in clases):
             origen, destino, inicio, fin = desplazamiento
@@ -180,6 +184,7 @@ def instantanea(turno, *, tipos=None, estados=None, clases=None, territorio=None
                 mid, "LineString", [xy, destino], color=color, estado=etiqueta,
                 movil=mid, solicitud=tramo["solicitud"], rol=tramo["rol"], destino=etiqueta_destino,
                 eta_min=_minutos(fin - ahora), origen_vial=origen, avance=_fraccion(ahora, inicio, fin),
+                km_matriz=round(tramo["km_respuesta"] if estado == "EN_RUTA" else tramo["km_traslado"], 2),
             ))
 
     visibles = set()
@@ -230,7 +235,7 @@ def instantanea(turno, *, tipos=None, estados=None, clases=None, territorio=None
             if a["movil"] in elegibles:
                 capas["recomendacion"].append(_linea_plan(
                     a["movil"], a, coordenadas, seleccion, turno.servicios[seleccion],
-                    alcance_eta="Estimación desde el minuto actual",
+                    alcance_eta="Llegada estimada desde el minuto actual",
                 ))
     if historico:
         z = historico["id_zona"]

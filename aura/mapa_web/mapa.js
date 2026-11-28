@@ -207,6 +207,7 @@
       fila(dl, "Móvil", p.movil);
       fila(dl, "Rol", ROLES[p.rol] || p.rol);
       if (p.tipo_opcion) fila(dl, "Acción", OPCIONES[p.tipo_opcion] || p.tipo_opcion);
+      if (p.km_matriz != null) fila(dl, "Distancia del tramo según matriz", `${km.format(p.km_matriz)} km`);
       if (k === "tramos") {
         const tiposTrazo = {
           vial: "Ruta vehicular por calles · OSRM",
@@ -215,14 +216,14 @@
           aproximado: "Segmento aproximado",
         };
         fila(dl, "Trazado", tiposTrazo[p.trazado]);
-        if (p.metros_viales != null) fila(dl, "Distancia vial total", `${km.format(p.metros_viales / 1000)} km`);
+        if (p.metros_viales != null) fila(dl, "Distancia del trazo por calles", `${km.format(p.metros_viales / 1000)} km`);
       }
       if (p.destino) {
         const [lon, lat] = p.coordenada_destino || f.geometry.coordinates.at(-1);
         fila(dl, "Destino del tramo", p.destino);
         fila(dl, "Coordenadas del destino", `Lat ${lat.toFixed(6)} · Lon ${lon.toFixed(6)}`);
       }
-      fila(dl, p.alcance_eta || "Tiempo restante en el tramo", minutos(p.eta_min));
+      fila(dl, p.alcance_eta || "Tiempo simulado restante en el tramo", minutos(p.eta_min));
       if (k === "reservas") fila(dl, "Liberación actual estimada", minutos(p.liberacion_min));
     }
     const box = element("article");

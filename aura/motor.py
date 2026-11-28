@@ -11,6 +11,7 @@ from .config import (
     ESPERA_NO_RECOMENDADA, PENAL_DESVIO, UMBRAL_EMPATE_MIN, VENTAJA_VMD_MIN,
     COBERTURA_MIN, HORAS_CARGA, POLITICA_CRITERIOS, ROL_TEXTO,
 )
+from .direcciones import zona_mas_cercana
 from .perfil import PerfilOperacion, ROLES_TRASLADO
 
 ESTADOS_LIBRES = ("DISPONIBLE", "RETORNANDO")
@@ -41,6 +42,8 @@ def _clave_motivo(motivo):
 
 
 def posible_traslado(sol):
+    if sol.get("traslado_confirmado"):
+        return True
     if sol.get("posible_traslado") is not None:
         return bool(sol["posible_traslado"])
     return _clave_motivo(sol.get("motivo", "")) in {
@@ -48,21 +51,30 @@ def posible_traslado(sol):
     }
 
 
+def punto_en_ruta(movil, ahora, mundo):
+    """Interpola la posición simulada hacia el punto registrado del servicio."""
+    tramo = movil.get("tramo")
+    coords = getattr(mundo, "coordenadas", {})
+    if not tramo or movil["estado"] != "EN_RUTA" or not coords:
+        return None
+    origen = tramo.get("punto_salida") or coords.get(tramo["origen"])
+    destino = (movil.get("sol") or {}).get("punto_direccion") or coords.get(tramo["destino"])
+    if origen is None or destino is None:
+        return None
+    duracion = tramo["llegada_en"] - tramo["salida_en"]
+    fraccion = min(1.0, max(0.0, (ahora - tramo["salida_en"]) / duracion)) if duracion > 0 else 1.0
+    return tuple(a + fraccion * (b - a) for a, b in zip(origen, destino, strict=True))
+
+
 def posicion_actual(movil, ahora, mundo=None):
-    """Aproxima un trayecto por el centroide más próximo si existe geometría."""
+    """Devuelve la zona operativa de la posición estimada."""
     tramo = movil.get("tramo")
     if not tramo or movil["estado"] != "EN_RUTA":
         return movil["zona"]
     if ahora >= tramo["llegada_en"]:
         return tramo["destino"]
-    origen = tramo["origen"]
-    coords = getattr(mundo, "coordenadas", {})
-    if ahora <= tramo["salida_en"] or origen not in coords or tramo["destino"] not in coords:
-        return origen
-    origen_xy, destino_xy = coords[origen], coords[tramo["destino"]]
-    f = (ahora - tramo["salida_en"]) / (tramo["llegada_en"] - tramo["salida_en"])
-    lat, lon = (a + f * (b - a) for a, b in zip(origen_xy, destino_xy))
-    return min(coords, key=lambda zona: (coords[zona][0] - lat) ** 2 + (coords[zona][1] - lon) ** 2)
+    punto = punto_en_ruta(movil, ahora, mundo)
+    return zona_mas_cercana(punto, mundo.coordenadas)[0] if punto is not None else tramo["origen"]
 
 
 def liberar_movil(movil, ahora, mundo=None, causa="TERMINADO"):
@@ -73,7 +85,7 @@ def liberar_movil(movil, ahora, mundo=None, causa="TERMINADO"):
         tramo["causa_fin"] = causa
         movil["zona"] = tramo["zona_liberacion"] if causa == "TERMINADO" else posicion_actual(movil, ahora, mundo)
     movil.update(estado="DISPONIBLE", libre_en=0.0, llegada_en=0.0, asignado_a=None,
-                 clase_asignada=None, sol=None, tramo=None, compromiso_previo=False)
+                 clase_asignada=None, sol=None, tramo=None, compromiso_previo=False, espera_relevo=False)
 
 
 def actualizar_flota(flota, ahora, mundo=None):
@@ -111,6 +123,23 @@ def _costo_servicio(movil, distancia, minutos):
     return movil["costo_km"] * distancia + movil["costo_hora"] * minutos / 60
 
 
+def _fases_atencion(movil, sol, mundo, perfil, rol, llegada, ahora=0.0):
+    duracion = perfil.duracion(movil["tipo"], sol["clase"], rol)
+    destino = sol["zona"]
+    final = destino
+    km_traslado = 0.0
+    if rol in ROLES_TRASLADO and getattr(mundo, "centros", ()):
+        final = min(mundo.centros, key=lambda zona: mundo.km(destino, zona))
+        km_traslado = mundo.km(destino, final)
+    fin_sitio = max(ahora, llegada + duracion["sitio"]) if duracion is not None else math.inf
+    centro = fin_sitio + duracion["traslado"] if duracion is not None else math.inf
+    fin = centro + duracion["retencion"] if duracion is not None else math.inf
+    return {
+        "fin_sitio_en": float(fin_sitio), "centro_en": float(centro), "fin_previsto_en": float(fin),
+        "zona_liberacion": final, "km_traslado": float(km_traslado), "duracion_estimada": duracion is not None,
+    }
+
+
 def estimar_tramo(movil, sol, ahora, ts0, mundo, predictor, perfil, rol, *,
                   origen, listo_en, tipo_opcion="DIRECTA", viaje_fijo=None):
     salida = listo_en + perfil.demora_salida(movil["tipo"])
@@ -120,31 +149,41 @@ def estimar_tramo(movil, sol, ahora, ts0, mundo, predictor, perfil, rol, *,
         origen, destino, movil["tipo"], sol["clase"], ts_salida
     )
     llegada = salida + viaje
-    fases = perfil.duracion(movil["tipo"], sol["clase"], rol)
-    final = destino
-    km_traslado = 0.0
-    if rol in ROLES_TRASLADO and getattr(mundo, "centros", ()):
-        final = min(mundo.centros, key=lambda zona: mundo.km(destino, zona))
-        km_traslado = mundo.km(destino, final)
-    fin_sitio = llegada + fases["sitio"] if fases is not None else math.inf
-    centro = fin_sitio + fases["traslado"] if fases is not None else math.inf
-    fin = centro + fases["retencion"] if fases is not None else math.inf
+    fases = _fases_atencion(movil, sol, mundo, perfil, rol, llegada)
+    fin = fases["fin_previsto_en"]
     km_respuesta = mundo.km(origen, destino)
-    costo = _costo_servicio(movil, km_respuesta + km_traslado, fin - listo_en) if math.isfinite(fin) else None
+    distancia = km_respuesta + fases["km_traslado"]
+    costo = _costo_servicio(movil, distancia, fin - listo_en) if math.isfinite(fin) else None
     return {
         "movil": movil["id"], "tipo": movil["tipo"], "solicitud": sol["id"], "clase": sol["clase"],
         "rol": rol, "tipo_opcion": tipo_opcion, "zona_origen": origen, "origen": origen, "destino": destino,
-        "zona_liberacion": final, "asignacion_en": float(ahora), "activacion_en": float(listo_en),
-        "salida_en": float(salida), "llegada_en": float(llegada), "fin_sitio_en": float(fin_sitio),
-        "centro_en": float(centro), "fin_previsto_en": float(fin), "fin_en": None, "causa_fin": None,
+        **fases, "asignacion_en": float(ahora), "activacion_en": float(listo_en),
+        "salida_en": float(salida), "llegada_en": float(llegada), "fin_en": None, "causa_fin": None,
         "eta_total": float(llegada - ahora), "viaje_min": float(viaje),
         "respuesta_min": float(llegada - sol.get("llegada", ahora)),
-        "dist_km": float(km_respuesta + km_traslado), "km_respuesta": float(km_respuesta),
-        "km_traslado": float(km_traslado), "costo": costo,
+        "dist_km": float(distancia), "km_respuesta": float(km_respuesta), "costo": costo,
         "costo_llegada": _costo_servicio(movil, km_respuesta, llegada - listo_en),
-        "duracion_estimada": fases is not None,
         "costo_km": movil["costo_km"], "costo_hora": movil["costo_hora"], "carga": movil["carga"],
     }
+
+
+def espera_relevo(movil):
+    tramo = movil.get("tramo")
+    return movil["tipo"] == "VMD" and tramo is not None and (
+        movil.get("espera_relevo", False) or tramo["rol"] == ROL_ESTABILIZA
+    )
+
+
+def actualizar_atencion(movil, sol, ahora, mundo, perfil, rol):
+    """Ajusta la atención futura sin cambiar el viaje ni los hitos cumplidos."""
+    tramo = movil["tramo"]
+    tramo.setdefault("rol_inicial", tramo["rol"])
+    tramo.update(_fases_atencion(movil, sol, mundo, perfil, rol, tramo["llegada_en"], ahora), rol=rol)
+    distancia = tramo["km_respuesta"] + tramo["km_traslado"]
+    fin = tramo["fin_previsto_en"]
+    tramo.update(dist_km=distancia, costo=_costo_servicio(movil, distancia, fin - tramo["activacion_en"])
+                 if math.isfinite(fin) else None)
+    movil.update(libre_en=fin, espera_relevo=False)
 
 
 def _rol_por_defecto(sol, tipo):
@@ -157,6 +196,17 @@ def _rol_por_defecto(sol, tipo):
     return "ATENCION"
 
 
+def compatibilidad(sol, tipo):
+    clase = sol["clase"]
+    if sol.get("es_traslado_reclasificacion") and tipo not in AMBULANCIAS:
+        return "NO_PERMITIDA"
+    if sol.get("traslado_confirmado") and clase not in CRITICAS and tipo not in AMBULANCIAS:
+        return "NO_PERMITIDA"
+    if clase == "07" and tipo in AMBULANCIAS and not posible_traslado(sol):
+        return "NO_PERMITIDA"
+    return COMPAT[clase][tipo]
+
+
 def _candidatas(sol, flota, ahora, ts0, mundo, predictor, perfil, politica):
     clase = sol["clase"]
     ts = ts0 + pd.Timedelta(minutes=ahora)
@@ -166,14 +216,13 @@ def _candidatas(sol, flota, ahora, ts0, mundo, predictor, perfil, politica):
     opciones = []
     for m in flota:
         tipo = m["tipo"]
-        if m["estado"] == "FUERA_SERVICIO" or m.get("reserva"):
+        if m["estado"] == "FUERA_SERVICIO" or m.get("reserva") or m["asignado_a"] == sol["id"]:
             continue
-        if sol.get("es_traslado_reclasificacion") and tipo not in AMBULANCIAS:
-            continue
-        compat = COMPAT[clase][tipo]
-        if compat == "NO_PERMITIDA" or (clase == "07" and tipo in AMBULANCIAS and not posible_traslado(sol)):
+        compat = compatibilidad(sol, tipo)
+        if compat == "NO_PERMITIDA":
             continue
         if (politica != POLITICA_CRITERIOS and compat == "NO_RECOMENDADA"
+                and not sol.get("traslado_confirmado")
                 and espera < objetivo * ESPERA_NO_RECOMENDADA):
             continue
 
@@ -194,8 +243,12 @@ def _candidatas(sol, flota, ahora, ts0, mundo, predictor, perfil, politica):
 
         item = estimar_tramo(m, sol, ahora, ts0, mundo, predictor, perfil, _rol_por_defecto(sol, tipo),
                              origen=origen, listo_en=listo, tipo_opcion=opcion)
-        if opcion == "DESVIO" and item["eta_total"] > objetivo:
-            continue
+        if opcion == "DESVIO":
+            if item["eta_total"] > objetivo:
+                continue
+            punto = punto_en_ruta(m, ahora, mundo)
+            if punto is not None:
+                item["punto_salida"] = punto
         nuevas = cobertura_actual - zonas_cubiertas(flota, mundo, ts, ahora, excluir=m["id"]) if (
             tipo in AMBULANCIAS and opcion == "DIRECTA"
         ) else set()
@@ -227,8 +280,8 @@ def _elegir_por_criterios(opciones):
     mejor = min(cercanas, key=lambda a: (a["zonas_descubiertas"], a["costo_llegada"], a["llegada_en"], a["movil"]))
     equivalentes = [a for a in cercanas if a["tipo"] == mejor["tipo"]
                     and a["zonas_descubiertas"] == mejor["zonas_descubiertas"]
-                    and a["costo_llegada"] == mejor["costo_llegada"]]
-    return min(equivalentes, key=lambda a: (a["carga"], a["llegada_en"], a["movil"]))
+                    and a.get("nuevas_zonas") == mejor.get("nuevas_zonas")]
+    return min(equivalentes, key=lambda a: (a["carga"], a["costo_llegada"], a["llegada_en"], a["movil"]))
 
 
 def _elegir(opciones, politica):
@@ -247,8 +300,38 @@ def _elegir(opciones, politica):
     return min(comparables, key=lambda a: (a["costo"], a["puntaje"], a["movil"]))
 
 
-def recomendar(sol, flota, ahora, ts0, mundo, predictor, perfil=None, politica="aura"):
-    """Sugiere una primera respuesta y, cuando aplica, una reserva de ambulancia."""
+def clave_plan(plan):
+    return tuple((a["movil"], a["tipo_opcion"], a["rol"], a["clase"]) for a in plan["asignaciones"])
+
+
+def _resumir_plan(asignaciones, opciones, objetivo, politica, avisos):
+    for a in asignaciones:
+        if politica == POLITICA_CRITERIOS and not a["duracion_estimada"]:
+            avisos.append(f"{a['movil']} · Hora de liberación por confirmar.")
+        if a["tipo_opcion"] == "DESVIO":
+            avisos.append(f"R06 · {a['movil']} se desvía y devuelve su solicitud previa a la cola.")
+        if a["zonas_descubiertas"]:
+            avisos.append("D03 · Pierden cobertura " + ", ".join(a["nuevas_zonas"]) + ".")
+    if not asignaciones:
+        return {"estado": "EN_COLA", "asignaciones": [], "ranking": opciones,
+                "explicacion": "La solicitud queda en cola hasta disponer de una móvil compatible.",
+                "advertencias": avisos}
+
+    primero = min(asignaciones, key=lambda a: a["llegada_en"])
+    if primero["respuesta_min"] > objetivo:
+        avisos.append(f"La primera llegada supera el tiempo objetivo de {objetivo} min desde la solicitud.")
+    return {
+        "estado": "ASIGNAR", "asignaciones": asignaciones, "ranking": opciones,
+        "explicacion": (f"{primero['movil']} ({primero['tipo']}) · {ROL_TEXTO[primero['rol']]} · "
+                       f"{primero['eta_total']:.1f} min desde ahora y {primero['respuesta_min']:.1f} min "
+                       "desde la solicitud."),
+        "advertencias": avisos,
+    }
+
+
+def recomendar(sol, flota, ahora, ts0, mundo, predictor, perfil=None, politica="aura", *,
+               incluir_alternativas=False):
+    """Sugiere un plan y puede incluir otros planes completos para despacho manual."""
     clase = sol["clase"]
     objetivo = OBJETIVO_MIN[clase]
     perfil = perfil or getattr(predictor, "perfil", PerfilOperacion())
@@ -257,7 +340,6 @@ def recomendar(sol, flota, ahora, ts0, mundo, predictor, perfil=None, politica="
     opciones = _candidatas(sol, flota, ahora, ts0, mundo, predictor, perfil, politica)
     ambulancias = [a for a in opciones if a["tipo"] in AMBULANCIAS]
     vmds = [a for a in opciones if a["tipo"] == "VMD" and a["tipo_opcion"] != "PREASIGNACION"]
-    avisos, plan = [], []
 
     def con_rol(opcion, rol):
         if opcion["rol"] == rol:
@@ -268,66 +350,69 @@ def recomendar(sol, flota, ahora, ts0, mundo, predictor, perfil=None, politica="
                               tipo_opcion=opcion["tipo_opcion"])
         return {**opcion, **tramo}
 
+    candidatas = opciones
+    complementos, avisos_base = [], []
+    apoyo_medico = None
+    preferidas = []
     if sol.get("es_traslado_reclasificacion"):
+        candidatas = ambulancias
         elegida = _elegir(ambulancias, politica)
-        if elegida:
-            plan.append(elegida)
     elif clase in CRITICAS:
         mas_rapida = min(ambulancias, key=lambda a: a["llegada_en"], default=None)
         vmd_rapida = min(vmds, key=lambda a: a["llegada_en"], default=None)
-        estabilizar = vmd_rapida is not None and (mas_rapida is None or (
-            not mas_rapida["cumple"] and mas_rapida["eta_total"] - vmd_rapida["eta_total"] >= VENTAJA_VMD_MIN
-        ))
-        if estabilizar:
-            plan.append(vmd_rapida)
-            avisos.append("R04 · Envío de VMD para estabilización y seguimiento de ambulancia.")
+
+        def puede_estabilizar(vmd):
+            return mas_rapida is None or (
+                not mas_rapida["cumple"] and mas_rapida["eta_total"] - vmd["eta_total"] >= VENTAJA_VMD_MIN
+            )
+
+        if vmd_rapida is not None and puede_estabilizar(vmd_rapida):
+            candidatas = [vmd for vmd in vmds if puede_estabilizar(vmd)]
+            elegida = vmd_rapida
+            avisos_base.append("R04 · Envío de VMD para estabilización y seguimiento de ambulancia.")
             if ambulancias:
                 primera_libre = min(ambulancias, key=lambda a: (a["activacion_en"], a["llegada_en"], a["movil"]))
-                plan.append(con_rol(primera_libre, "ATENCION_Y_TRASLADO"))
+                complementos.append(con_rol(primera_libre, "ATENCION_Y_TRASLADO"))
             else:
-                avisos.append("La ambulancia queda pendiente de disponibilidad.")
-        elif ambulancias:
+                avisos_base.append("La ambulancia queda pendiente de disponibilidad.")
+        else:
+            candidatas = ambulancias
             preferido = "TAB" if clase == "02" else "TAM"
-            adecuadas = [a for a in ambulancias if a["tipo"] == preferido and a["cumple"]]
-            elegida = _elegir(adecuadas if politica != "cercania" and adecuadas else ambulancias, politica)
-            plan.append(elegida)
-            if (clase == "01" and elegida["tipo"] == "TAB" and vmd_rapida
-                    and vmd_rapida["cumple"] and vmd_rapida["tipo_opcion"] == "DIRECTA"):
-                plan.append(con_rol(vmd_rapida, "APOYO_MEDICO"))
-                avisos.append("D07 · Se sugiere apoyo médico con VMD.")
+            preferidas = [a for a in ambulancias if a["tipo"] == preferido and a["cumple"]]
+            elegida = _elegir(preferidas if politica != "cercania" and preferidas else ambulancias, politica)
+            if clase == "01" and vmd_rapida and vmd_rapida["cumple"] and vmd_rapida["tipo_opcion"] == "DIRECTA":
+                apoyo_medico = vmd_rapida
     else:
         elegida = _elegir(opciones, politica)
-        if elegida:
-            plan.append(elegida)
 
-    for a in plan:
-        if politica == POLITICA_CRITERIOS and not a["duracion_estimada"]:
-            avisos.append(f"{a['movil']} · Hora de liberación por confirmar.")
-        if a["tipo_opcion"] == "DESVIO":
-            avisos.append(f"R06 · {a['movil']} se desvía y devuelve su solicitud previa a la cola.")
-        if a["zonas_descubiertas"]:
-            avisos.append("D03 · Pierden cobertura " + ", ".join(a["nuevas_zonas"]) + ".")
-    if not plan:
-        return {"estado": "EN_COLA", "asignaciones": [], "ranking": opciones,
-                "explicacion": "La solicitud queda en cola hasta disponer de una móvil compatible.",
-                "advertencias": avisos}
+    def completar(opcion):
+        avisos = avisos_base.copy()
+        if opcion is None:
+            if sol.get("traslado_confirmado"):
+                if clase == "06":
+                    avisos.append("Traslado confirmado con prioridad 06. Solicita a triaje que revise la prioridad.")
+                else:
+                    avisos.append("Traslado confirmado. Hace falta una ambulancia compatible.")
+            return _resumir_plan([], opciones, objetivo, politica, avisos)
+        asignaciones = [opcion, *complementos]
+        if apoyo_medico and opcion["tipo"] == "TAB":
+            asignaciones.append(con_rol(apoyo_medico, "APOYO_MEDICO"))
+            avisos.append("D07 · Se sugiere apoyo médico con VMD.")
+        if clase == "02" and preferidas and opcion is not elegida and opcion["tipo"] == "TAM":
+            avisos.append("D05 · Hay una TAB que cumple el objetivo. Este plan ocupa una TAM.")
+        return _resumir_plan(asignaciones, opciones, objetivo, politica, avisos)
 
-    primero = min(plan, key=lambda a: a["llegada_en"])
-    if primero["respuesta_min"] > objetivo:
-        avisos.append(f"La primera llegada supera el tiempo objetivo de {objetivo} min desde la solicitud.")
-    return {
-        "estado": "ASIGNAR", "asignaciones": plan, "ranking": opciones,
-        "explicacion": (f"{primero['movil']} ({primero['tipo']}) · {ROL_TEXTO[primero['rol']]} · "
-                       f"{primero['eta_total']:.1f} min desde ahora y {primero['respuesta_min']:.1f} min "
-                       "desde la solicitud."),
-        "advertencias": avisos,
-    }
+    plan = completar(elegida)
+    if incluir_alternativas:
+        alternativas = (completar(a) for a in candidatas if a is not elegida)
+        plan["alternativas"] = {clave_plan(alternativa): alternativa for alternativa in alternativas}
+    return plan
 
 
 def activar_tramo(movil, tramo, sol, ahora):
     movil.update(estado="EN_RUTA", zona=tramo["origen"], asignado_a=sol["id"],
                  clase_asignada=sol["clase"], sol=sol, tramo=tramo, llegada_en=tramo["llegada_en"],
-                 libre_en=tramo["fin_previsto_en"], compromiso_previo=False)
+                 libre_en=tramo["fin_previsto_en"], compromiso_previo=False, espera_relevo=False)
     if tramo["rol"] == ROL_ESTABILIZA:
         movil["libre_en"] = math.inf
     historial = movil.get("carga_historial")
