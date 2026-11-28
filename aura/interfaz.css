@@ -1,0 +1,141 @@
+:root {
+  --aura-ink: #102e42;
+  --aura-teal: #06646c;
+  --aura-line: #cfdee2;
+  --aura-surface: #fff;
+}
+.block-container {
+  max-width: 1440px;
+  padding: 3.7rem clamp(1rem, 3vw, 3.2rem) 3rem;
+}
+.st-key-cabecera {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 18px;
+  background: linear-gradient(112deg, #102e42 0%, #143c4a 69%, #185460 100%);
+  padding: clamp(1.15rem, 2vw, 1.9rem) clamp(1.2rem, 2.6vw, 2.4rem);
+  gap: 1.4rem;
+}
+.st-key-cabecera::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 38%;
+  z-index: -1;
+  pointer-events: none;
+  background: repeating-radial-gradient(ellipse at 105% 115%, transparent 0 16px,
+       #8dd6cb30 17px 18px, transparent 19px 28px);
+  mask-image: linear-gradient(90deg, transparent, black 65%);
+}
+.st-key-cabecera h2 {
+  color: white;
+  font-size: clamp(1.75rem, 3vw, 2.65rem);
+  line-height: 1.12;
+  letter-spacing: -.045em;
+  padding: 0;
+}
+.st-key-cabecera [data-testid="stCaptionContainer"] p {
+  color: #d5e8ea;
+  font-size: .97rem;
+  max-width: 48rem;
+  margin: 0;
+}
+[data-testid="stSidebar"] {border-right: 1px solid var(--aura-line)}
+[data-testid="stSidebar"] h1 {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  font-size: 2.1rem;
+  letter-spacing: -.055em;
+  color: var(--aura-ink);
+}
+[data-testid="stSidebar"] h1::before {
+  content: "";
+  width: 1.65rem;
+  height: 1.65rem;
+  border: 6px solid var(--aura-teal);
+  border-radius: 50% 50% 50% 12%;
+  box-sizing: border-box;
+}
+[data-testid="stSidebar"] [role="radiogroup"] {gap: .35rem}
+[data-testid="stSidebar"] [role="radiogroup"] label {
+  margin: 0;
+  padding: .5rem .65rem;
+  border-radius: 9px;
+}
+[data-testid="stSidebar"] [role="radiogroup"] label:has(input:checked) {
+  background: #d2e8e7;
+  color: #12454a;
+}
+[data-testid="stMain"] h3 {font-size: 1.45rem; letter-spacing: -.035em}
+[data-testid="stMain"] h4 {font-size: 1.1rem; letter-spacing: -.015em}
+[data-testid="stMain"] [data-testid="stMetric"] {
+  height: 100%;
+  padding: .8rem 1.05rem;
+  border-radius: 12px;
+  background: var(--aura-surface);
+  border: 1px solid var(--aura-line);
+  border-top: 3px solid #70aaa9;
+}
+[data-testid="stMetricValue"] > div {
+  color: var(--aura-ink);
+  font-size: clamp(1.25rem, 2.2vw, 1.95rem);
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+  line-height: 1.2;
+}
+[data-testid="stTabs"] [role="tablist"] {gap: .3rem}
+[data-testid="stTabs"] [role="tab"] {padding-inline: .72rem}
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] {
+  color: var(--aura-teal);
+  background: #e0eeee;
+  border-radius: 8px 8px 0 0;
+}
+.st-key-ubicacion, .st-key-atencion, .st-key-recomendacion, [data-testid="stForm"] {
+  background: var(--aura-surface);
+  border-color: var(--aura-line);
+  border-radius: 14px;
+}
+.st-key-ubicacion, .st-key-atencion, .st-key-recomendacion {
+  padding: clamp(1rem, 1.8vw, 1.5rem);
+}
+.st-key-recomendacion {border-inline-start: 4px solid var(--aura-teal)}
+.st-key-solicitud_seleccionada {background: #f7fafb}
+.prioridad-emi {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  padding: .3rem .65rem .3rem .3rem;
+  background: white;
+  border: 1px solid var(--aura-line);
+  border-radius: 1rem;
+  font-size: .9rem;
+  font-weight: 650;
+  color: var(--aura-ink);
+}
+.prioridad-emi b {border-radius: 1rem; padding: .1rem .5rem; background: var(--emi); color: var(--tinta)}
+[data-testid="stMain"] :is(button, input, summary, a):focus-visible {
+  outline: 3px solid #226f9e;
+  outline-offset: 2px;
+}
+@media (max-width: 1170px) {
+  .st-key-registro > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {flex-direction: column}
+  .st-key-registro > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {width: 100%; flex: auto}
+}
+@media (max-width: 640px) {
+  .block-container {padding-inline: .85rem}
+  .st-key-cabecera {border-radius: 12px}
+  .st-key-indicadores_turno > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .55rem;
+  }
+  .st-key-indicadores_turno > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+    width: 100%;
+    min-width: 0;
+  }
+  .st-key-indicadores_turno > [data-testid="stLayoutWrapper"] > [data-testid="stHorizontalBlock"] > :first-child {grid-column: 1 / -1}
+  [data-testid="stTabs"] [role="tab"] {padding-inline: .5rem}
+}

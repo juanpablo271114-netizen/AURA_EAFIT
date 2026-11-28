@@ -100,3 +100,25 @@ button:focus-visible, .marker:focus-visible { outline: 3px solid #126f92; outlin
 .entry dt { color: #4a5d73; }
 .entry dd { margin: 0; }
 .maplibregl-ctrl-bottom-left { bottom: 1px; }
+
+/* Los controles comparten el contraste y el espaciado de la mesa de despacho. */
+.visor { border-radius: 14px; border-color: #bcced3; }
+.toolbar, .details { border-radius: 12px; border-color: #cfdee2; padding: 12px 14px; }
+.toolbar-head > strong { font-size: 1.05rem; color: #102e42; }
+.toggles { gap: 5px 9px; }
+.toggles label {
+  padding: 4px 9px 4px 5px; min-height: 31px;
+  border: 1px solid #d7e4e6; border-radius: 8px; cursor: pointer;
+}
+.toggles label:has(input:checked) { background: #e8f3f2; border-color: #9dbfc0; }
+.toggles input { width: 15px; height: 15px; }
+.map-actions { max-width: calc(100% - 20px); }
+.map-actions button, #retry, #retry-routes, .planes button { min-height: 32px; }
+.map-actions button:hover, #retry:hover, #retry-routes:hover, .planes button:hover { background: #edf4f4; }
+.legend summary { padding-block: 3px; }
+@media (max-width: 540px) {
+  .toolbar-head { flex-wrap: wrap; gap: 4px 10px; }
+  .legend-grid { grid-template-columns: 1fr; }
+  .map-actions button, .planes button, .toggles label { min-height: 38px; }
+  .details { overflow-wrap: anywhere; }
+}

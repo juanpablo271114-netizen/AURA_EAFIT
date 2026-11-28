@@ -19,23 +19,13 @@ from aura.turno import Turno
 
 st.set_page_config(page_title="AURA | Despacho", layout="wide")
 componente_mapa = declare_component("aura_openfreemap", path=str(MAPA_WEB))
-st.html("""
-<style>
-.block-container {max-width: 1320px; padding-top: 2.5rem; padding-bottom: 3rem}
-[data-testid="stSidebar"] {border-right: 1px solid #d9e6e9}
-[data-testid="stMetric"] {background: #fff; border: 1px solid #d9e6e9; padding: 0.85rem 1rem; border-radius: 12px}
-[data-testid="stMetricValue"] {color: #12334a}
-[data-testid="stHeadingWithActionElements"] {letter-spacing: -0.02em}
-[data-testid="stForm"] {background: #fff; border: 1px solid #d9e6e9; border-radius: 14px}
-.st-key-ubicacion, .st-key-atencion {background: #fff; border-radius: 14px}
-.prioridad-emi {
-    display: inline-flex; align-items: center; gap: .55rem; padding: .32rem .65rem;
-    background: #fff; border: 1px solid #d9e6e9; border-radius: 999px;
-    font-size: .86rem; font-weight: 650; color: #213a4e;
-}
-.prioridad-emi b {border-radius: 999px; padding: .08rem .42rem; background: var(--emi); color: var(--tinta)}
-</style>
-""")
+st.html(RAIZ / "aura" / "interfaz.css")
+
+
+def encabezado(titulo, descripcion):
+    with st.container(key="cabecera"):
+        st.header(titulo)
+        st.caption(descripcion)
 
 
 @st.cache_resource
@@ -348,7 +338,7 @@ def formulario_solicitud(turno, mundo, ubicacion):
 
 
 def vista_mesa(mundo, predictor, hist, esc):
-    st.header("Mesa de despacho")
+    encabezado("Mesa de despacho", "Registra solicitudes, revisa los móviles disponibles y confirma cada despacho.")
     if "turno" not in st.session_state:
         st.session_state.turno = Turno(mundo, predictor, "2026-04-20 08:00", motor.crear_flota_base(mundo),
                                        hist, POLITICA_CRITERIOS)
@@ -357,8 +347,10 @@ def vista_mesa(mundo, predictor, hist, esc):
         st.session_state.mapa_revision = uuid4().hex
     escenarios = esc["escenarios"].set_index("id_escenario").nombre.to_dict()
     id_activo = st.session_state.get("escenario_en_mesa")
+    detalle_escenario = st.empty()
     if id_activo:
-        st.caption(f"{id_activo} · {escenarios[id_activo]} · Confirmación manual")
+        detalle_escenario.caption(f"{id_activo} · {escenarios[id_activo]} · Confirmación manual")
+    indicadores_turno = st.container(key="indicadores_turno")
     with st.expander("Configurar turno y reloj"):
         with st.form("reloj_manual", enter_to_submit=False):
             a, b, c = st.columns(3)
@@ -391,7 +383,7 @@ def vista_mesa(mundo, predictor, hist, esc):
         if st.button("Siguiente evento", disabled=not turno.agenda, width="stretch"):
             turno.avanzar(turno.agenda[0][0], automatico=False)
 
-    m1, m2, m3 = st.columns(3)
+    m1, m2, m3 = indicadores_turno.columns(3)
     m1.metric("Reloj simulado", hora_turno(turno))
     m2.metric("Móviles disponibles", sum(m["estado"] in motor.ESTADOS_LIBRES and not m["reserva"] for m in turno.flota))
     m3.metric("Solicitudes en cola", len(turno.pendientes))
@@ -409,15 +401,26 @@ def vista_mesa(mundo, predictor, hist, esc):
     seleccion_despacho = None
 
     with despacho:
+        # Una cola activa pone el despacho pendiente al principio de la pestaña.
+        espacio_despacho = st.container()
+        if cola:
+            recomendacion = espacio_despacho.container(key="recomendacion", border=True)
         st.subheader("Nueva solicitud")
         limpiar_borrador_solicitud()
-        with st.container(border=True, key="ubicacion"):
-            ubicacion = localizar_solicitud(mundo)
-        formulario_solicitud(turno, mundo, ubicacion)
+        with st.container(key="registro"):
+            izquierda, derecha = st.columns(2, gap="medium")
+            with izquierda.container(border=True, key="ubicacion"):
+                st.markdown("#### Buscar ubicación")
+                ubicacion = localizar_solicitud(mundo)
+            with derecha:
+                formulario_solicitud(turno, mundo, ubicacion)
+        if not cola:
+            recomendacion = st.container(key="recomendacion", border=True)
 
+    with recomendacion:
         st.subheader("Recomendación")
         if not cola:
-            st.caption("La cola está vacía.")
+            st.caption("La cola está vacía. Aquí verás la recomendación cuando agregues una solicitud.")
         else:
             primera = next((sid for sid in cola if planes[sid]["estado"] == "ASIGNAR"), None)
             sid = st.selectbox("Solicitud en cola", cola,
@@ -427,7 +430,7 @@ def vista_mesa(mundo, predictor, hist, esc):
             seleccion_despacho = sid
             sol = turno.servicios[sid]
             plan = planes[sid]
-            with st.container(border=True):
+            with st.container(border=True, key="solicitud_seleccionada"):
                 ficha_solicitud(sol, mundo)
             st.caption(f"Objetivo {OBJETIVO_MIN[sol['clase']]} min desde la solicitud · "
                        f"Espera acumulada {formato(turno.ahora - sol['llegada'], 1, ' min')}")
@@ -497,17 +500,18 @@ def vista_mapa(turno, mundo, planes, seleccion_despacho):
     c.button("Mapa: siguiente hito", disabled=not math.isfinite(turno._siguiente()),
              width="stretch", on_click=avanzar_desde_mapa)
 
-    a, b, c = st.columns(3)
-    mantener_mapa = {"on_change": elegir_pestana_mesa, "args": ("Mapa operativo",)}
-    municipio = a.selectbox("Municipio del mapa", ["Todos", *sorted(mundo.zonas.municipio.unique())], **mantener_mapa)
-    tipos = b.multiselect("Tipos de móvil", ["TAM", "TAB", "VMD"], default=["TAM", "TAB", "VMD"],
-                           **mantener_mapa)
-    estados = c.multiselect("Estados de móvil y reservas", list(ESTADOS), default=list(ESTADOS),
-                           format_func=lambda k: ESTADOS[k][0], **mantener_mapa)
-    a, b = st.columns([2, 1])
-    clases = a.multiselect("Prioridades del mapa", list(NOMBRE_CLASE), default=list(NOMBRE_CLASE),
-                           format_func=rotulo_prioridad, **mantener_mapa)
-    cerradas = b.checkbox("Mostrar solicitudes cerradas", **mantener_mapa)
+    with st.expander("Filtros del mapa"):
+        a, b, c = st.columns(3)
+        mantener_mapa = {"on_change": elegir_pestana_mesa, "args": ("Mapa operativo",)}
+        municipio = a.selectbox("Municipio del mapa", ["Todos", *sorted(mundo.zonas.municipio.unique())], **mantener_mapa)
+        tipos = b.multiselect("Tipos de móvil", ["TAM", "TAB", "VMD"], default=["TAM", "TAB", "VMD"],
+                               **mantener_mapa)
+        estados = c.multiselect("Estados de móvil y reservas", list(ESTADOS), default=list(ESTADOS),
+                               format_func=lambda k: ESTADOS[k][0], **mantener_mapa)
+        a, b = st.columns([2, 1])
+        clases = a.multiselect("Prioridades del mapa", list(NOMBRE_CLASE), default=list(NOMBRE_CLASE),
+                               format_func=rotulo_prioridad, **mantener_mapa)
+        cerradas = b.checkbox("Mostrar solicitudes cerradas", **mantener_mapa)
     territorio = None if municipio == "Todos" else municipio
 
     a, b = st.columns(2)
@@ -613,7 +617,7 @@ def vista_flota(turno, mundo):
 
 
 def vista_escenarios(version, esc):
-    st.header("Escenarios de referencia")
+    encabezado("Escenarios de referencia", "Compara la respuesta de AURA con las decisiones del ejercicio o con la política de cercanía.")
     nombres = esc["escenarios"].set_index("id_escenario").nombre.to_dict()
     a, b = st.columns([1.25, 1])
     caso = a.selectbox("Escenario", ["", *nombres], format_func=lambda k: "Todos los escenarios" if not k else f"{k} · {nombres[k]}")
@@ -660,7 +664,7 @@ def vista_escenarios(version, esc):
 
 
 def vista_modelo():
-    st.header("Validación del ETA")
+    encabezado("Validación del ETA", "Consulta cuánto se acerca la estimación al tiempo de viaje observado en los datos del ejercicio.")
     ruta = RAIZ / "salidas" / "entrenamiento"
     if not all((ruta / nombre).is_file() for nombre in ("metricas_eta.csv", "seleccion_por_clase.csv")):
         st.error("Faltan archivos de validación del ETA. Comprueba que salidas/entrenamiento esté en el repositorio.")
@@ -669,16 +673,20 @@ def vista_modelo():
     muestra = st.radio("Muestra", d.muestra.unique(), horizontal=True)
     g = d.loc[d.muestra.eq(muestra) & d.segmento.eq("Total")].copy()
     g["exactitud_5"] *= 100
+    st.subheader("Error en los viajes de prueba")
+    st.caption("MAE es el error promedio en minutos. La exactitud ±5 min indica cuántos viajes quedaron a cinco minutos o menos del tiempo observado.")
     tabla(g[["metodo", "n", "mae_min", "p90_error_min", "exactitud_5"]].rename(columns={
         "metodo": "Estimador", "n": "Viajes", "mae_min": "MAE (min)",
         "p90_error_min": "P90 del error (min)", "exactitud_5": "Exactitud ±5 min (%)",
     }).round(2))
     seleccion = pd.read_csv(ruta / "seleccion_por_clase.csv", dtype={"clase": str})
+    st.subheader("Método seleccionado por prioridad")
     tabla(seleccion.loc[seleccion.seleccionado, ["clase", "metodo", "mae_min"]].rename(columns={
         "clase": "Prioridad", "metodo": "Método elegido en validación", "mae_min": "MAE de validación (min)",
     }).round(2))
     png = ruta / "curvas_eta.png"
     if png.is_file():
+        st.subheader("Evolución durante el entrenamiento")
         st.image(str(png), caption="Curvas de entrenamiento y validación de gradient boosting.", width="stretch")
 
 
